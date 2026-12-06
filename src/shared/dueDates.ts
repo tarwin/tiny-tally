@@ -175,6 +175,10 @@ export function caGstDue(periodStart: string, periodEnd: string): string {
   return ca(endOfMonth(y, m));
 }
 
+// India: GST due dates don't move for Sundays or holidays. The CBIC extends
+// them by notification when it chooses to (GSTR-3B for September 2025 moved
+// from 20 to 25 October that way), so they're shown as the law sets them.
+
 /**
  * India: GSTR-1 is due the 11th of the next month for monthly filers, or
  * the 13th of the month after the quarter for QRMP quarterly filers.
@@ -186,13 +190,21 @@ export function inGstr1Due(periodStart: string, periodEnd: string): string {
 }
 
 /**
- * India: GSTR-3B is due the 20th of the next month for monthly filers, or
- * the 22nd (earlier state group) for quarterly QRMP filers.
+ * QRMP GSTR-3B is due the 22nd in these states and union territories (by GST
+ * state code: the west and south), and the 24th everywhere else (CGST Rule 61).
  */
-export function inGstDue(periodStart: string, periodEnd: string): string {
+const IN_QRMP_22ND = new Set(['22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37']);
+
+/**
+ * India: GSTR-3B is due the 20th of the next month for monthly filers. For
+ * quarterly QRMP filers it's the 22nd or 24th, by state; with no state known,
+ * the earlier date.
+ */
+export function inGstDue(periodStart: string, periodEnd: string, homeState?: string | null): string {
   const months = periodMonths(periodStart, periodEnd);
   const [y, m] = monthAfter(periodEnd);
-  return `${y}-${pad(m)}-${months === 1 ? '20' : '22'}`;
+  const quarterly = homeState && !IN_QRMP_22ND.has(homeState) ? '24' : '22';
+  return `${y}-${pad(m)}-${months === 1 ? '20' : quarterly}`;
 }
 
 /** Singapore: IRAS GST F5 is due 1 month after the end of the accounting period (last day of following month). */
@@ -201,7 +213,11 @@ export function sgGstDue(periodEnd: string): string {
   return endOfMonth(y, m);
 }
 
-/** Ireland: Revenue VAT3 is due on the 23rd of the following month for ROS online filers (19th on paper). */
+/**
+ * Ireland: Revenue VAT3 is due on the 23rd of the following month for ROS
+ * online filers (19th on paper). Not moved for weekends or bank holidays:
+ * Revenue's guidance gives the 23rd as fixed, and we found nothing saying it moves.
+ */
 export function ieVatDue(periodEnd: string): string {
   const [y, m] = monthAfter(periodEnd);
   return `${y}-${pad(m)}-23`;
@@ -210,12 +226,7 @@ export function ieVatDue(periodEnd: string): string {
 /** South Africa: SARS VAT201 via eFiling is due on the last business day of the following month. */
 export function zaVatDue(periodEnd: string): string {
   const [y, m] = monthAfter(periodEnd);
-  let d = endOfMonth(y, m);
-  for (;;) {
-    const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
-    if (dow !== 0 && dow !== 6) return d;
-    d = addDays(d, -1);
-  }
+  return prevWorkingDay(endOfMonth(y, m), 'ZA');
 }
 
 /** Unified indirect-tax return due date for any supported country, or null when unknown. */
@@ -223,14 +234,14 @@ export function taxReturnDue(
   country: string,
   periodStart: string,
   periodEnd: string,
-  opts: { basOnline?: boolean; basLodgment?: BasLodgment } = {},
+  opts: { basOnline?: boolean; basLodgment?: BasLodgment; homeState?: string | null } = {},
 ): string | null {
   switch (country) {
     case 'AU': return basDue(periodStart, periodEnd, opts.basLodgment ?? !!opts.basOnline);
     case 'NZ': return nzGstDue(periodEnd);
     case 'GB': return ukVatDue(periodEnd);
     case 'CA': return caGstDue(periodStart, periodEnd);
-    case 'IN': return inGstDue(periodStart, periodEnd);
+    case 'IN': return inGstDue(periodStart, periodEnd, opts.homeState);
     case 'SG': return sgGstDue(periodEnd);
     case 'IE': return ieVatDue(periodEnd);
     case 'ZA': return zaVatDue(periodEnd);

@@ -89,7 +89,7 @@ const IGNORED_RECORDS = new Set([
   'QBP EMPLOYEE', 'CUSTOMPI', 'HOURLYPI', 'LOCALPI', 'ENDQBPEMP',
 ]);
 
-export function parseIif(text: string, order?: DateOrder, fallbackOrder: DateOrder = 'mdy', taxMode: TaxMode = 'merge'): IifParse {
+export function parseIif(text: string, order?: DateOrder, fallbackOrder: DateOrder = 'mdy', taxMode: TaxMode = 'merge', digits = 2): IifParse {
   const headers: Record<string, string[]> = {};
   const accnt: Row[] = [];
   const people: { kind: 'customer' | 'vendor'; row: Row }[] = [];
@@ -139,7 +139,7 @@ export function parseIif(text: string, order?: DateOrder, fallbackOrder: DateOrd
     }
   }
 
-  return parseLedger({ accnt, people, blocks, unknownBlocks, product }, order, fallbackOrder, taxMode);
+  return parseLedger({ accnt, people, blocks, unknownBlocks, product }, order, fallbackOrder, taxMode, digits);
 }
 
 /** What an IIF file or a portable company file (qbm.ts) comes down to. */
@@ -155,7 +155,7 @@ export interface LedgerSource {
   payments?: (Omit<ImportEntry, 'accountKey' | 'categoryKey'> & { accnt: string })[];
 }
 
-export function parseLedger(source: LedgerSource, order?: DateOrder, fallbackOrder: DateOrder = 'mdy', taxMode: TaxMode = 'merge'): IifParse {
+export function parseLedger(source: LedgerSource, order?: DateOrder, fallbackOrder: DateOrder = 'mdy', taxMode: TaxMode = 'merge', digits = 2): IifParse {
   const { accnt, people, blocks, unknownBlocks, product } = source;
   const dateOrder = order ?? detectDateOrder(blocks.slice(0, 500).map((b) => b[0].DATE ?? ''), fallbackOrder);
 
@@ -176,7 +176,7 @@ export function parseLedger(source: LedgerSource, order?: DateOrder, fallbackOrd
   for (const a of accnt) {
     const kind = MONEY_TYPES[(a.ACCNTTYPE || '').toUpperCase()];
     if (!kind || !a.NAME) continue;
-    addAccount(a.NAME, kind, parseAmount(a.OBAMOUNT ?? '') ?? 0);
+    addAccount(a.NAME, kind, parseAmount(a.OBAMOUNT ?? '', digits) ?? 0);
   }
 
   const categories: ImportCategory[] = [];
@@ -239,11 +239,11 @@ export function parseLedger(source: LedgerSource, order?: DateOrder, fallbackOrd
   for (const block of blocks) {
     const lines = block.map((r) => ({
       accnt: r.ACCNT ?? '',
-      amount: parseAmount(r.AMOUNT ?? '') ?? 0,
+      amount: parseAmount(r.AMOUNT ?? '', digits) ?? 0,
       name: r.NAME ?? '',
       memo: r.MEMO ?? '',
       // Only a portable company file records these per line.
-      ...(r.TAX === undefined ? {} : { tax: parseAmount(r.TAX) ?? 0, taxCode: r.TAXCODE || undefined, taxLine: r.TAXLINE === '1' }),
+      ...(r.TAX === undefined ? {} : { tax: parseAmount(r.TAX, digits) ?? 0, taxCode: r.TAXCODE || undefined, taxLine: r.TAXLINE === '1' }),
     }));
     const date = parseDate(block[0].DATE ?? '', dateOrder);
     if (!date) {

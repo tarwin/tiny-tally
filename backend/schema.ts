@@ -910,4 +910,13 @@ export const migrations: string[] = [
     WHERE class = 'tax' AND report_line IS NULL
       AND ' ' || lower(replace(replace(replace(name, '/', ' '), '-', ' '), '&', ' ')) || ' ' LIKE '% hst %';
   `,
+  // v34: UK capital allowances go in SA103F boxes 49 to 57, not box 29
+  // (depreciation, which is disallowable); balancing charges in box 59.
+  `
+  UPDATE categories SET report_line = 'uk-capital-allowances'
+    WHERE report_line = 'uk-depreciation' AND (SELECT value FROM meta WHERE key = 'country') = 'GB';
+  UPDATE categories SET report_line = 'uk-balancing-charge'
+    WHERE report_line = 'uk-other-income' AND name IN ('Gain on Assets Sold', 'Asset Sales') AND kind = 'income'
+      AND (SELECT value FROM meta WHERE key = 'country') = 'GB';
+  `,
 ];

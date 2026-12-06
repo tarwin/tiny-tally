@@ -208,14 +208,31 @@ async function backupBeforeMigrate(db: Database, path: string, fromVersion: numb
       for await (const entry of await tjs.readDir(dir)) {
         if (entry.name.startsWith(prefix) && entry.name.endsWith(suffix)) existing.push(entry.name);
       }
-      existing.sort();
-      for (const old of existing.slice(0, Math.max(0, existing.length - MAX_MIGRATION_BACKUPS))) {
+      for (const old of backupsToPrune(existing, stem, MAX_MIGRATION_BACKUPS)) {
         await tjs.remove(`${dir}/${old}`).catch(() => {});
       }
     } catch {
       // Pruning is best-effort; never block opening books.
     }
   }
+}
+
+/**
+ * The oldest pre-migration backups past the newest `keep`. Ordered by when
+ * they were taken, not by name: as text, 'v10' sorts before 'v9'.
+ */
+export function backupsToPrune(names: string[], stem: string, keep: number): string[] {
+  const prefix = `${stem}.v`;
+  const key = (name: string) => {
+    const m = /^(\d+)-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:-(\d+))?\./.exec(name.slice(prefix.length));
+    return m ? { stamp: m[2], version: Number(m[1]), n: Number(m[3] ?? 1) } : { stamp: '', version: 0, n: 0 };
+  };
+  const sorted = [...names].sort((a, b) => {
+    const x = key(a);
+    const y = key(b);
+    return x.stamp.localeCompare(y.stamp) || x.version - y.version || x.n - y.n;
+  });
+  return sorted.slice(0, Math.max(0, sorted.length - keep));
 }
 
 function migrate(db: Database) {

@@ -48,10 +48,14 @@ function splitTax(tax: number, intra: boolean) {
   return { iamt: 0, camt: half, samt: tax - half };
 }
 
-function groupByRate(lines: Gstr1LineInput[], intra: boolean) {
+/** Table 8 supply types: inter- or intra-state, to a registered person or not. */
+type NilSupply = 'INTRB2B' | 'INTRAB2B' | 'INTRB2C' | 'INTRAB2C';
+
+/** Rated supplies only: exempt, outside GST and (outside exports) nil-rated lines go in Table 8, not here. */
+function groupByRate(lines: Gstr1LineInput[], intra: boolean, isExport: boolean) {
   const map = new Map<number, { rt: number; txval: number; iamt: number; camt: number; samt: number }>();
   for (const l of lines) {
-    if (l.taxCode === 'EXE' || l.taxCode === 'NTR') continue;
+    if (l.taxCode === 'EXE' || l.taxCode === 'NTR' || (l.taxCode === 'ZER' && !isExport)) continue;
     const rt = l.taxCode === 'ZER' ? 0 : ratePct(l.ratePpm);
     const cur = map.get(rt) ?? { rt, txval: 0, iamt: 0, camt: 0, samt: 0 };
     const t = splitTax(l.tax, intra);
@@ -72,6 +76,7 @@ export interface Gstr1Result {
     b2bCount: number;
     b2clCount: number;
     b2csRows: number;
+    nilRows: number;
     expCount: number;
     cdnrCount: number;
     cdnurCount: number;
@@ -97,6 +102,7 @@ export function buildGstr1(input: Gstr1Input): Gstr1Result {
   const expByTyp = new Map<'WPAY' | 'WOPAY', any[]>();
   const cdnrByCtin = new Map<string, any[]>();
   const cdnur: any[] = [];
+  const nilMap = new Map<NilSupply, { nil_amt: number; expt_amt: number }>();
   const hsnMap = new Map<string, { hsn_sc: string; rt: number; qty: number; val: number; txval: number; iamt: number; camt: number; samt: number }>();
 
   let nilTotal = 0;
@@ -115,12 +121,21 @@ export function buildGstr1(input: Gstr1Input): Gstr1Result {
     const intra = !isExport && gstSplit(pos, input.homeState) === 'intra';
     const ctin = (doc.customerGstin || '').replace(/\s/g, '').toUpperCase();
 
+    const nilKey: NilSupply = `${intra ? 'INTRA' : 'INTR'}${ctin ? 'B2B' : 'B2C'}`;
     for (const l of doc.lines) {
       if (l.taxCode === 'NTR') continue;
-      if (l.taxCode === 'EXE') {
-        exemptTotal += sign * l.taxable;
-      } else if (l.taxCode === 'ZER' && !isExport) {
-        nilTotal += sign * l.taxable;
+      if (l.taxCode === 'EXE' || (l.taxCode === 'ZER' && !isExport)) {
+        // Table 8: nil-rated and exempt supplies, by where they went and to whom.
+        const n = nilMap.get(nilKey) ?? { nil_amt: 0, expt_amt: 0 };
+        if (l.taxCode === 'EXE') {
+          exemptTotal += sign * l.taxable;
+          n.expt_amt += sign * l.taxable;
+        } else {
+          nilTotal += sign * l.taxable;
+          n.nil_amt += sign * l.taxable;
+          if (ctin) warnings.push(`${doc.number}: zero-rated to a GSTIN holder is reported as nil-rated. If it went to an SEZ, report it in Table 6B instead.`);
+        }
+        nilMap.set(nilKey, n);
       } else {
         taxableTotal += sign * l.taxable;
         taxTotal += sign * l.tax;
@@ -142,7 +157,7 @@ export function buildGstr1(input: Gstr1Input): Gstr1Result {
       hsnMap.set(hKey, h);
     }
 
-    const rateItems = groupByRate(doc.lines, intra);
+    const rateItems = groupByRate(doc.lines, intra, isExport);
     if (!rateItems.length) continue;
 
     if (doc.docType === 'credit') {
@@ -269,6 +284,7 @@ export function buildGstr1(input: Gstr1Input): Gstr1Result {
   }));
   const exp = [...expByTyp.entries()].map(([exp_typ, inv]) => ({ exp_typ, inv }));
   const cdnr = [...cdnrByCtin.entries()].map(([ctin, nt]) => ({ ctin, nt }));
+  const nil = [...nilMap.entries()].map(([sply_ty, n]) => ({ sply_ty, nil_amt: r2(n.nil_amt), expt_amt: r2(n.expt_amt), ngsup_amt: 0 }));
   const hsnData = [...hsnMap.values()].map((h, i) => ({
     num: i + 1,
     hsn_sc: h.hsn_sc,
@@ -293,6 +309,7 @@ export function buildGstr1(input: Gstr1Input): Gstr1Result {
     ...(exp.length ? { exp } : {}),
     ...(cdnr.length ? { cdnr } : {}),
     ...(cdnur.length ? { cdnur } : {}),
+    ...(nil.length ? { nil: { inv: nil } } : {}),
     ...(hsnData.length ? { hsn: { data: hsnData } } : {}),
   };
 
@@ -304,6 +321,7 @@ export function buildGstr1(input: Gstr1Input): Gstr1Result {
       b2bCount,
       b2clCount,
       b2csRows: b2cs.length,
+      nilRows: nil.length,
       expCount,
       cdnrCount,
       cdnurCount: cdnur.length,

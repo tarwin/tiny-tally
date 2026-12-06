@@ -123,7 +123,7 @@ export function allDeadlines(
 
   // 1. Indirect-tax returns for any country with a return due-date rule.
   const reportKind = profile.tax?.report;
-  if (s.taxEnabled && isReturnKind(reportKind) && taxReturnDue(s.country, p.today, p.today, { basLodgment: s.basLodgment })) {
+  if (s.taxEnabled && isReturnKind(reportKind) && taxReturnDue(s.country, p.today, p.today, { basLodgment: s.basLodgment, homeState: s.homeState })) {
     const form = RETURN_FORMS[reportKind];
     const lodged = new Set(
       all<{ k: string }>(db, "SELECT period_start || period_end AS k FROM tax_returns WHERE status = 'lodged'").map((r) => r.k),
@@ -145,7 +145,7 @@ export function allDeadlines(
       const to = b.toISOString().slice(0, 10);
       if (to >= p.today) break;
       if (lodged.has(from + to)) continue;
-      const due = taxReturnDue(s.country, from, to, { basLodgment: s.basLodgment });
+      const due = taxReturnDue(s.country, from, to, { basLodgment: s.basLodgment, homeState: s.homeState });
       if (due && within(due)) {
         out.push({
           key: `return-${from}`,

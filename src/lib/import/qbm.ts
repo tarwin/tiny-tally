@@ -276,7 +276,7 @@ const PAYMENT_LINKS: Record<string, { table: string; kind: 'income' | 'expense' 
   '6': { table: 'abmc_bill_check_lineitem', kind: 'expense' },
 };
 
-export function parseQbm(bytes: Uint8Array, taxMode: TaxMode = 'merge'): IifParse {
+export function parseQbm(bytes: Uint8Array, taxMode: TaxMode = 'merge', digits = 2): IifParse {
   const streams = readCompoundFile(bytes);
   // Shared across streams, since a small file can expand enormously, and more than once.
   let budget = MAX_DECODED;
@@ -379,7 +379,7 @@ export function parseQbm(bytes: Uint8Array, taxMode: TaxMode = 'merge'): IifPars
     for (const line of rows) {
       const head = heads.get(line.transaction_id);
       if (head?.is_memorized_transaction_bool === '1') continue;
-      sums.set(line.account_id, (sums.get(line.account_id) ?? 0) + (parseAmount(line.amount_amt) ?? 0));
+      sums.set(line.account_id, (sums.get(line.account_id) ?? 0) + (parseAmount(line.amount_amt, digits) ?? 0));
       let txn = txns.get(line.transaction_id);
       if (!txn) {
         txn = { id: line.transaction_id, table, date: line.transaction_date.slice(0, 10), lines: [], head };
@@ -388,7 +388,7 @@ export function parseQbm(bytes: Uint8Array, taxMode: TaxMode = 'merge'): IifPars
       txn.lines.push(line);
     }
   }
-  const money = (v: string | undefined) => parseAmount(v ?? '') ?? 0;
+  const money = (v: string | undefined) => parseAmount(v ?? '', digits) ?? 0;
 
   // ---- invoices, bills and credit notes ----
   const documents: NonNullable<LedgerSource['documents']> = [];
@@ -545,7 +545,7 @@ export function parseQbm(bytes: Uint8Array, taxMode: TaxMode = 'merge'): IifPars
   // The file stores each account's balance. Disagreeing means lines were misread or missed.
   let offBalance = 0;
   for (const a of load('abmc_account_internal')) {
-    if ((parseAmount(a.ending_balance_amt) ?? 0) !== (sums.get(a.account_id) ?? 0)) offBalance++;
+    if ((parseAmount(a.ending_balance_amt, digits) ?? 0) !== (sums.get(a.account_id) ?? 0)) offBalance++;
   }
 
   const result = parseLedger(
@@ -561,6 +561,7 @@ export function parseQbm(bytes: Uint8Array, taxMode: TaxMode = 'merge'): IifPars
     'ymd',
     undefined,
     taxMode,
+    digits,
   );
   result.source = 'qbm';
   if (codeMismatches.length) result.codeMismatches = codeMismatches;

@@ -11,7 +11,7 @@ import { formatShortDay } from '../lib/dates';
 import { DOCS, docPath } from '../lib/documents';
 import { KIND_LABELS, editEntry, newEntry } from '../lib/entryEditor';
 import { formatMoney } from '../lib/money';
-import { booksProfile, booksTax, session } from '../lib/session';
+import { booksTax, session } from '../lib/session';
 
 interface Item {
   key: string;
@@ -34,10 +34,23 @@ const go = (to: string) => () => void router.push(to);
 /** Contacts and categories have no page of their own: their transactions are the useful view. */
 const transactionsFor = (q: string) => go(`/transactions?q=${encodeURIComponent(q)}&period=all`);
 
+/** Other words people type looking for the tax return, by kind. */
+const RETURN_WORDS: Record<string, string> = {
+  bas: 'bas gst ato',
+  'nz-gst': 'gst ird myir',
+  'in-gst': 'gst gstr cgst sgst igst',
+  'ca-gst': 'gst hst cra netfile',
+  'uk-vat': 'vat hmrc making digital mtd',
+  'us-sales-tax': 'sales',
+  'sg-gst': 'gst iras f5',
+  'ie-vat': 'vat revenue ros vat3',
+  'za-vat': 'vat sars efiling vat201',
+  'generic-tax': 'vat gst sales',
+};
+
 /** Pages and actions, matched by name and a few other words people might type. */
 const commands = computed<(Item & { words: string })[]>(() => {
   const tax = booksTax();
-  const report = booksProfile().tax?.report;
   const list: (Item & { words?: string })[] = [
     { key: 'p-dash', icon: 'mdi:view-dashboard-outline', label: 'Dashboard', words: 'home', run: go('/') },
     { key: 'p-tx', icon: 'mdi:format-list-bulleted', label: 'Transactions', run: go('/transactions') },
@@ -47,12 +60,8 @@ const commands = computed<(Item & { words: string })[]>(() => {
     { key: 'p-ar', icon: 'mdi:account-cash-outline', label: 'Who owes you', words: 'receivables debtors overdue report', run: go('/reports/receivables') },
     { key: 'p-ap', icon: 'mdi:receipt-text-clock-outline', label: 'Who you owe', words: 'payables creditors report', run: go('/reports/payables') },
     { key: 'p-journal', icon: 'mdi:book-open-variant', label: 'Journal & Trial Balance', words: 'report accountant debits credits', run: go('/reports/journal') },
-    ...(report === 'bas' ? [{ key: 'p-tax', icon: 'mdi:bank-outline', label: 'BAS & GST', words: 'tax return ato', run: go('/reports/tax-return') }] : []),
-    ...(report === 'nz-gst' ? [{ key: 'p-tax', icon: 'mdi:bank-outline', label: 'GST return', words: 'tax ird myir', run: go('/reports/tax-return') }] : []),
-    ...(report === 'in-gst' ? [{ key: 'p-tax', icon: 'mdi:bank-outline', label: 'GST summary', words: 'tax gstr cgst sgst igst', run: go('/reports/tax-return') }] : []),
-    ...(report === 'ca-gst' ? [{ key: 'p-tax', icon: 'mdi:bank-outline', label: 'GST/HST return', words: 'tax hst cra netfile', run: go('/reports/tax-return') }] : []),
-    ...(report === 'uk-vat' ? [{ key: 'p-tax', icon: 'mdi:bank-outline', label: 'VAT return', words: 'tax hmrc making digital mtd', run: go('/reports/tax-return') }] : []),
-    ...(report === 'us-sales-tax' ? [{ key: 'p-tax', icon: 'mdi:bank-outline', label: 'Sales tax', words: 'tax return', run: go('/reports/sales-tax') }] : []),
+    // Only when tax is on: the return page is empty otherwise.
+    ...(tax ? [{ key: 'p-tax', icon: 'mdi:bank-outline', label: tax.reportTile.title, words: `tax return ${RETURN_WORDS[tax.report] ?? ''}`, run: go(tax.reportTile.to) }] : []),
     ...(session.books?.country === 'US' ? [{ key: 'p-schc', icon: 'mdi:file-document-outline', label: 'Schedule C', words: 'tax irs', run: go('/reports/schedule-c') }] : []),
     { key: 'p-inv', icon: 'mdi:file-document-outline', label: 'Invoices', run: go('/invoices') },
     { key: 'p-quotes', icon: 'mdi:file-document-edit-outline', label: 'Quotes', words: 'estimates', run: go('/quotes') },

@@ -57,13 +57,16 @@ export function booksDateOrder(country: string): DateOrder {
   return countryProfile(country).dateOrder;
 }
 
+/** U+2212 minus and its look-alikes, as some banks and spreadsheets write them, to '-'. */
+export const unicodeMinus = (text: string) => text.replace(/[\u2212\u2012\u2013\u2014\uFE63\uFF0D]/g, '-');
+
 /**
  * Money text to signed minor units: "$1,234.56", "-12.30", "(45.00)", "12.30 CR",
  * "1.234,56" (European), "¥1,500" (0-decimal), "12.345" (3-decimal). Returns null
  * when there's no number.
  */
 export function parseAmount(raw: string, digits = 2): number | null {
-  let s = String(raw ?? '').trim().replace(/^"|"$/g, '');
+  let s = unicodeMinus(String(raw ?? '')).trim().replace(/^"|"$/g, '');
   if (!s) return null;
   let neg = false;
   if (/^\(.*\)$/.test(s)) {

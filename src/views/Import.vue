@@ -203,9 +203,10 @@ function rememberMapping() {
 }
 
 const parsed = computed(() => {
-  if (format.value === 'qbm') return qbmBytes.value ? parseQbm(qbmBytes.value, taxMode.value) : null;
-  if (format.value === 'iif') return parseIif(text.value, iifDateOrder.value, undefined, taxMode.value);
-  if (format.value === 'qbo') return parseQboReport(csvRows.value, iifDateOrder.value, undefined, taxMode.value);
+  const digits = currencyDigits(session.books?.currency ?? 'USD');
+  if (format.value === 'qbm') return qbmBytes.value ? parseQbm(qbmBytes.value, taxMode.value, digits) : null;
+  if (format.value === 'iif') return parseIif(text.value, iifDateOrder.value, undefined, taxMode.value, digits);
+  if (format.value === 'qbo') return parseQboReport(csvRows.value, iifDateOrder.value, undefined, taxMode.value, digits);
   return null;
 });
 const batch = computed<ImportBatch>(() => {

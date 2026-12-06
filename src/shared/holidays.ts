@@ -10,6 +10,12 @@
 // Waitangi Day, Good Friday, Easter Monday, Anzac Day, King's Birthday (first
 // Monday in June), Matariki, Labour Day (fourth Monday in October), Christmas
 // and Boxing Day, Mondayised.
+// South Africa (Public Holidays Act 36 of 1994, gov.za): New Year's Day,
+// Human Rights Day (21 Mar), Good Friday, Family Day (Easter Monday), Freedom
+// Day (27 Apr), Workers' Day (1 May), Youth Day (16 Jun), National Women's
+// Day (9 Aug), Heritage Day (24 Sep), Day of Reconciliation (16 Dec),
+// Christmas and the Day of Goodwill (26 Dec). One on a Sunday also makes the
+// Monday a holiday; Saturdays don't move.
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const utc = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d));
@@ -83,9 +89,16 @@ const MATARIKI: Record<number, string> = {
   2032: '2032-07-02', 2033: '2033-06-24', 2034: '2034-07-07',
 };
 
+/** UK bank holidays moved or added for one year (www.gov.uk/bank-holidays). */
+const UK_MOVED: Record<number, { moved: [string, string][]; extra: string[] }> = {
+  2020: { moved: [['2020-05-04', '2020-05-08']], extra: [] },
+  2022: { moved: [['2022-05-30', '2022-06-02']], extra: ['2022-06-03', '2022-09-19'] },
+  2023: { moved: [], extra: ['2023-05-08'] },
+};
+
 const cache = new Map<string, Set<string>>();
 
-export type HolidayCountry = 'AU' | 'NZ' | 'GB' | 'CA';
+export type HolidayCountry = 'AU' | 'NZ' | 'GB' | 'CA' | 'ZA';
 
 export function publicHolidays(country: HolidayCountry, y: number): Set<string> {
   const key = `${country}${y}`;
@@ -109,6 +122,14 @@ export function publicHolidays(country: HolidayCountry, y: number): Set<string> 
     // England & Wales bank holidays: New Year's Day, Good Friday, Easter Monday,
     // Early May (1st Mon), Spring (last Mon May), Summer (last Mon Aug), Christmas, Boxing Day.
     list.push(...mondayise([p(1, 1)]), nthMonday(y, 5, 1), lastMonday(y, 5), lastMonday(y, 8));
+    // One-off changes by proclamation: VE Day 75 moved Early May (2020); the
+    // Platinum Jubilee moved Spring and added a day (2022); the Queen's funeral
+    // (2022); the Coronation (2023).
+    const moved = UK_MOVED[y];
+    if (moved) {
+      for (const [from, to] of moved.moved) list.splice(list.indexOf(from), 1, to);
+      list.push(...moved.extra);
+    }
   } else if (country === 'CA') {
     // Canada federal statutory holidays observed by CRA for filing/payment due dates:
     // New Year's Day, Good Friday, Easter Monday, Victoria Day, Canada Day, Labour Day,
@@ -123,6 +144,12 @@ export function publicHolidays(country: HolidayCountry, y: number): Set<string> 
       nthMonday(y, 10, 2),
       ...mondayise([p(11, 11)]),
     );
+  }
+  if (country === 'ZA') {
+    // Replaces the shared list: Christmas and Goodwill on a Saturday aren't moved.
+    list.length = 0;
+    const fixed = [p(1, 1), p(3, 21), p(4, 27), p(5, 1), p(6, 16), p(8, 9), p(9, 24), p(12, 16), p(12, 25), p(12, 26)];
+    list.push(addDays(sunday, -2), addDays(sunday, 1), ...fixed, ...fixed.filter((d) => day(d) === 0).map((d) => addDays(d, 1)));
   }
   const set = new Set(list);
   cache.set(key, set);

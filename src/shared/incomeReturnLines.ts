@@ -124,8 +124,11 @@ export const UK_SA103: IncomeReturn = {
     { key: 'uk-bank-charges', code: '26', label: 'Bank, credit card and other financial charges', kind: 'expense' },
     { key: 'uk-bad-debts', code: '27', label: 'Irrecoverable debts written off', kind: 'expense' },
     { key: 'uk-professional', code: '28', label: 'Accountancy, legal and other professional fees', kind: 'expense' },
-    { key: 'uk-depreciation', code: '29', label: 'Depreciation / Capital allowances', kind: 'expense', help: 'Capital allowances (AIA / writing-down allowances) from your asset register.' },
+    { key: 'uk-depreciation', code: '29', label: 'Depreciation and loss or profit on sale of assets', kind: 'expense', help: 'Traditional accounting only. Not allowable: put the same amount in box 44, and claim capital allowances instead.' },
     { key: 'uk-other-expenses', code: '30', label: 'Other business expenses', kind: 'expense' },
+    // Capital allowances aren't expenses: SA103F takes them off net profit (box 47) in boxes 49 to 57.
+    { key: 'uk-capital-allowances', code: '57', label: 'Total capital allowances (boxes 49 to 56)', kind: 'expense', help: 'Annual Investment Allowance, writing-down and balancing allowances from your asset register. On the cash basis, equipment other than cars can go in box 30 instead.' },
+    { key: 'uk-balancing-charge', code: '59', label: 'Balancing charges', kind: 'income', help: 'When an asset is sold for more than its tax value: from your asset register.' },
   ],
 };
 

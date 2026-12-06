@@ -64,7 +64,7 @@ export interface QboReportParse extends ImportBatch {
   taxReview: TaxReview;
 }
 
-export function parseQboReport(rows: string[][], order?: DateOrder, fallbackOrder: DateOrder = 'dmy', taxMode: TaxMode = 'merge'): QboReportParse {
+export function parseQboReport(rows: string[][], order?: DateOrder, fallbackOrder: DateOrder = 'dmy', taxMode: TaxMode = 'merge', digits = 2): QboReportParse {
   const head = findHeader(rows)!;
   const { col } = head;
   const cell = (r: string[], i: number) => (i >= 0 ? (r[i] ?? '').trim() : '');
@@ -91,7 +91,7 @@ export function parseQboReport(rows: string[][], order?: DateOrder, fallbackOrde
         raws.push(current);
       }
       if (!current || !account) continue;
-      const amount = (parseAmount(cell(r, col.debit)) ?? 0) - (parseAmount(cell(r, col.credit)) ?? 0);
+      const amount = (parseAmount(cell(r, col.debit), digits) ?? 0) - (parseAmount(cell(r, col.credit), digits) ?? 0);
       if (amount) current.lines.push({ accnt: account, amount, name: cell(r, col.name), memo: cell(r, col.memo) });
     } else {
       if (!account || !rawDate) continue;
@@ -101,7 +101,7 @@ export function parseQboReport(rows: string[][], order?: DateOrder, fallbackOrde
         badDate++;
         continue;
       }
-      const amount = parseAmount(cell(r, col.amount)) ?? 0;
+      const amount = parseAmount(cell(r, col.amount), digits) ?? 0;
       const split = cell(r, col.split);
       const name = cell(r, col.name);
       const memo = cell(r, col.memo);

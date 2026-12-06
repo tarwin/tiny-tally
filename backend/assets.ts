@@ -21,7 +21,7 @@ import { getSettings } from './settings';
 import { auTaxYear } from '../src/shared/auTaxYears';
 import { nzTaxYear } from '../src/shared/nzTaxYears';
 import { ukTaxYear } from '../src/shared/ukTaxYears';
-import { depreciationYear, METHODS, type AssetIn, type Country, type Method } from '../src/shared/depreciation';
+import { depreciationYear, METHODS, poolOf, type AssetIn, type Country, type Method } from '../src/shared/depreciation';
 import { incomeYearOf, incomeYearRange } from '../src/shared/incomeYear';
 
 /** US: the de minimis safe harbor, per item (no applicable financial statement). */
@@ -42,7 +42,8 @@ export function writeOffLimit(country: Country, year: number) {
 const LINES: Record<Country, { depreciation: string; gain: string | null }> = {
   AU: { depreciation: 'au-depreciation', gain: 'au-other-income' },
   NZ: { depreciation: 'nz-depreciation', gain: 'nz-other-income' },
-  GB: { depreciation: 'uk-depreciation', gain: 'uk-other-income' },
+  // SA103F: capital allowances (box 57) and balancing charges (box 59), not box 29 depreciation.
+  GB: { depreciation: 'uk-capital-allowances', gain: 'uk-balancing-charge' },
   CA: { depreciation: 'ca-cca', gain: 'ca-other-income' },
   // A gain on business property goes on Form 4797, not Schedule C.
   US: { depreciation: 'depreciation', gain: 'form-4797' },
@@ -166,8 +167,11 @@ export function deleteAsset(id: number) {
   const { db } = getBooks();
   const a = one<any>(db, 'SELECT sale_entry_id FROM assets WHERE id = ?', id);
   if (!a) return true;
-  if (a.sale_entry_id) deleteEntry(a.sale_entry_id);
-  run(db, 'DELETE FROM assets WHERE id = ?', id);
+  // Both or neither: a sale entry left behind would still count as income.
+  db.transaction(() => {
+    if (a.sale_entry_id) deleteEntry(a.sale_entry_id);
+    run(db, 'DELETE FROM assets WHERE id = ?', id);
+  })();
   return true;
 }
 
@@ -240,16 +244,20 @@ function journalLines(rows: ReturnType<typeof depreciationYear>, assets: AssetRo
     }
     if (r.disposal && inBooks) {
       const d = r.disposal;
-      if (country() === 'AU' && a.method === 'pool') {
-        // AU small business pool disposal: proceeds reduce the pool rather than posting a standalone loss.
-        // Only a negative pool triggers assessable gain (`d.adjustment > 0`).
+      if (poolOf(country(), a)) {
+        // A pooled asset (AU small business pool, UK pools, CA CCA classes): the
+        // sale comes off the pool's balance, which carries on. Only a balance
+        // gone negative is income (`d.adjustment > 0`: balancing charge,
+        // recapture), and only a CCA class left empty a deduction (terminal loss).
         lines.push({ account: cat(a.expensed || !a.categoryId ? assetsCat() : a.categoryId), amount: -a.cost, memo: `${a.name}: sold` });
         if (d.proceeds) lines.push({ account: cat(salesCategory()), amount: d.proceeds, memo: `${a.name}: sold` });
-        const poolGain = d.adjustment > 0 ? d.adjustment : 0;
-        const businessGain = d.claimed > 0 ? d.claimed : 0;
-        if (businessGain) lines.push({ account: cat(gainCategory()), amount: -businessGain, memo: `${a.name}: gain on pool disposal` });
-        if (poolGain - businessGain) lines.push({ account: cat(drawingsCategory()), amount: -(poolGain - businessGain), memo: `${a.name}: private use` });
-        const accumDelta = a.cost - d.proceeds + poolGain;
+        if (d.adjustment > 0) {
+          if (d.claimed) lines.push({ account: cat(gainCategory()), amount: -d.claimed, memo: `${a.name}: gain on pool disposal` });
+        } else if (d.adjustment < 0) {
+          if (d.claimed) lines.push({ account: cat(depreciationCategory()), amount: -d.claimed, memo: `${a.name}: loss on pool disposal` });
+        }
+        if (d.adjustment - d.claimed) lines.push({ account: cat(drawingsCategory()), amount: -(d.adjustment - d.claimed), memo: `${a.name}: private use` });
+        const accumDelta = a.cost - d.proceeds + d.adjustment;
         if (accumDelta) lines.push({ account: 'accumdep', amount: accumDelta, memo: `${a.name}: sold` });
       } else {
         // Take the cost and its depreciation off, and the sale money back out of Asset Sales.
@@ -350,6 +358,15 @@ export function assetRegister(year: number) {
 
 /** Posts (or updates) the year's depreciation journal, dated the year's last day. */
 export function postDepreciation(year: number) {
+  // The journal and the record of it go together: a journal without its record
+  // would be posted again next time, counting the year's depreciation twice.
+  const { db } = getBooks();
+  let id: number | null = null;
+  db.transaction(() => (id = postDepreciationNow(year)))();
+  return id;
+}
+
+function postDepreciationNow(year: number) {
   const s = getSettings();
   const { to } = incomeYearRange(year, s.fiscalYearStart);
   const { assets, rows } = computeYear(year);

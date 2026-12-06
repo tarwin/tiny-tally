@@ -141,6 +141,24 @@ export interface Limits {
   writeOff: number;
 }
 
+/**
+ * The pool or class an asset's value is carried in, where sales reduce a
+ * shared balance instead of settling one asset at a time: AU's small business
+ * pool, the UK main and special rate pools (assets with private use are
+ * single-asset pools, settled alone), and Canada's CCA classes. A UK asset
+ * claimed with the AIA is in the main pool at nil, so its sale comes off it.
+ */
+export function poolOf(country: Country, a: Pick<AssetIn, 'method' | 'businessPct'>): string | null {
+  if (country === 'AU') return a.method === 'pool' ? 'pool' : null;
+  if (country === 'GB') {
+    if (a.businessPct < 100) return null;
+    if (a.method === 'uk-main' || a.method === 'aia') return 'uk-main';
+    return a.method === 'uk-special' ? 'uk-special' : null;
+  }
+  if (country === 'CA') return a.method.startsWith('cca') ? a.method : null;
+  return null;
+}
+
 const DAY = 86_400_000;
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY) + 1;
 /** Months from the month of `from` to the month of `to`, both counted. */
@@ -175,9 +193,9 @@ export function depreciationYear(
       const first = firstYear(a);
       if (first > y) continue;
       const soldYear = a.sold ? incomeYearOf(a.sold, yearStart) : null;
-      const isAuPool = country === 'AU' && a.method === 'pool';
-      // AU pool assets that still carry a residual pool balance after disposal keep depreciating in the pool.
-      if (soldYear != null && soldYear < y && !(isAuPool && (value.get(a.id) ?? 0) > 0)) continue;
+      const pooled = poolOf(country, a) != null;
+      // A sold asset whose value is still carried in its pool keeps depreciating with the pool.
+      if (soldYear != null && soldYear < y && !(pooled && (value.get(a.id) ?? 0) > 0)) continue;
       const isNew = first === y && a.openingYear == null;
       const opening = first === y ? (a.openingYear != null ? (a.openingValue ?? a.cost) : a.cost) : value.get(a.id) ?? 0;
       // Fully depreciated and still kept: nothing more to show until it's sold.
@@ -246,8 +264,9 @@ export function depreciationYear(
       let disposal: AssetYear['disposal'] = null;
       if (soldYear === y) {
         const proceeds = a.proceeds ?? 0;
-        if (isAuPool) {
-          // Reconciled against the pool balance below (ITAA 1997 Subdiv 328-D).
+        if (pooled) {
+          // Reconciled against the pool balance below (AU: ITAA 1997 Subdiv 328-D;
+          // UK: CAA 2001 s.55; CA: UCC of the class).
           disposal = { date: a.sold!, proceeds, value: closing, adjustment: 0, claimed: 0 };
         } else {
           // A gain stops at the cost: anything more is a capital gain.
@@ -255,8 +274,8 @@ export function depreciationYear(
           disposal = { date: a.sold!, proceeds, value: closing, adjustment, claimed: Math.round(adjustment * pct) };
         }
       }
-      out.push({ id: a.id, name: a.name, method: a.method, opening, depreciation: dep, claimed: Math.round(dep * pct), closing: disposal && !isAuPool ? 0 : closing, disposal, isNew });
-      value.set(a.id, disposal && !isAuPool ? 0 : closing);
+      out.push({ id: a.id, name: a.name, method: a.method, opening, depreciation: dep, claimed: Math.round(dep * pct), closing: disposal && !pooled ? 0 : closing, disposal, isNew });
+      value.set(a.id, disposal && !pooled ? 0 : closing);
     }
     // AU small business pool (ITAA 1997 Subdiv 328-D):
     // Disposals reduce the pool balance by termination value rather than causing
@@ -348,23 +367,104 @@ export function depreciationYear(
         }
       }
     }
-    // UK small pools write-off: when remaining Main or Special pool balance is £1,000 or less, write off in full.
-    if (country === 'GB') {
-      for (const m of ['uk-main', 'uk-special'] as const) {
-        const pool = out.filter((r) => r.method === m && !r.disposal);
-        const left = pool.reduce((t, r) => t + r.opening, 0);
-        if (left > 0 && left <= limits(y).writeOff) {
-          for (const r of pool) {
-            const a = assets.find((x) => x.id === r.id)!;
-            const pct = Math.max(0, Math.min(100, a.businessPct)) / 100;
-            r.depreciation = r.opening;
-            r.claimed = Math.round(r.depreciation * pct);
-            r.closing = 0;
-            value.set(r.id, 0);
-          }
-        }
+    // UK pools and Canadian CCA classes: one balance per pool or class.
+    if (country === 'GB' || country === 'CA') {
+      const groups = new Map<string, AssetYear[]>();
+      for (const r of out) {
+        const a = assets.find((x) => x.id === r.id)!;
+        const key = poolOf(country, a);
+        // An AIA asset joins the main pool's sums only when it's sold.
+        if (!key || (a.method === 'aia' && !a.sold)) continue;
+        groups.set(key, [...(groups.get(key) ?? []), r]);
       }
+      // Sold in an earlier year: still in the pool's balance, but not an asset still held.
+      const gone = (id: number) => {
+        const sold = assets.find((x) => x.id === id)!.sold;
+        return sold != null && incomeYearOf(sold, yearStart) < y;
+      };
+      for (const [key, rows] of groups) settlePool(country, key, rows, assets, y, limits(y).writeOff, value, gone);
     }
   }
   return out;
+}
+
+/**
+ * One UK pool or CCA class for one year: the balance brought forward, plus
+ * what was added, less what was sold (at the lower of proceeds and cost).
+ *   Negative: a UK balancing charge or CRA recapture, taxed as income.
+ *   UK: £1,000 or less is written off (small pools allowance); otherwise the
+ *   writing-down allowance on the whole balance. A balancing allowance only
+ *   comes when the business stops, which isn't modelled.
+ *   CA: nothing left in the class is a terminal loss; otherwise CCA on the
+ *   balance less half the net additions (the half-year rule; not class 12).
+ * The result is spread back over the assets in proportion to what each
+ * brings to the balance, so their values carry the pool into next year.
+ */
+function settlePool(
+  country: 'GB' | 'CA',
+  key: string,
+  rows: AssetYear[],
+  assets: AssetIn[],
+  y: number,
+  smallPool: number,
+  value: Map<number, number>,
+  gone: (id: number) => boolean,
+) {
+  const asset = (id: number) => assets.find((x) => x.id === id)!;
+  const pctOf = (id: number) => Math.max(0, Math.min(100, asset(id).businessPct)) / 100;
+  // An AIA asset's allowance stands: it brings what's left after it (nil) to the pool.
+  const brings = (r: AssetYear) => (r.method === 'aia' ? r.opening - r.depreciation : r.opening);
+  const sold = (r: AssetYear) => (r.disposal ? Math.min(r.disposal.proceeds, asset(r.id).cost) : 0);
+  const base = rows.map((r) => brings(r) - sold(r));
+  const balance = base.reduce((t, b) => t + b, 0);
+  const added = rows.filter((r) => r.isNew).reduce((t, r) => t + brings(r), 0);
+  const disposed = rows.reduce((t, r) => t + sold(r), 0);
+  const remaining = rows.some((r) => !r.disposal && !gone(r.id) && r.method !== 'aia');
+
+  let allowance = 0;
+  /** + income (balancing charge, recapture), − deduction (terminal loss). */
+  let adjustment = 0;
+  if (balance < 0) adjustment = -balance;
+  else if (country === 'CA' && !remaining) adjustment = -balance;
+  else if (country === 'GB' && balance <= smallPool) allowance = balance;
+  else if (country === 'GB') allowance = Math.round(balance * (key === 'uk-special' ? 0.06 : ukTaxYear(y).rules.mainPoolWdaPct / 100));
+  else {
+    const halfYear = key === 'cca12' ? 0 : Math.max(0, added - disposed) / 2;
+    allowance = Math.round((balance - halfYear) * CCA_RATE[key as keyof typeof CCA_RATE]);
+  }
+  const closing = balance > 0 && adjustment === 0 ? balance - allowance : 0;
+
+  // Spread over the assets that bring something to the balance; the last takes the rounding.
+  const shares = base.map((b) => Math.max(0, b));
+  const total = shares.reduce((t, b) => t + b, 0);
+  const holders = rows.filter((r, i) => shares[i] > 0 && r.method !== 'aia');
+  let depLeft = allowance;
+  let closeLeft = closing;
+  rows.forEach((r, i) => {
+    const last = r === holders[holders.length - 1];
+    const share = total && r.method !== 'aia' ? shares[i] / total : 0;
+    const dep = last ? depLeft : Math.round(allowance * share);
+    const close = last ? closeLeft : Math.round(closing * share);
+    depLeft -= dep;
+    closeLeft -= close;
+    if (r.method !== 'aia') {
+      r.depreciation = dep;
+      r.claimed = Math.round(dep * pctOf(r.id));
+    }
+    r.closing = close;
+    value.set(r.id, close);
+    if (r.disposal) {
+      r.disposal.value = brings(r);
+      r.disposal.adjustment = 0;
+      r.disposal.claimed = 0;
+    }
+  });
+  if (adjustment) {
+    // On the asset whose sale settled it (the last sold), or the first in the pool.
+    const at = [...rows].reverse().find((r) => r.disposal) ?? rows[0];
+    if (at.disposal) {
+      at.disposal.adjustment = adjustment;
+      at.disposal.claimed = Math.round(adjustment * pctOf(at.id));
+    }
+  }
 }

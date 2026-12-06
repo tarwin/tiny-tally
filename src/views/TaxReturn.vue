@@ -142,7 +142,7 @@ async function loadPayg() {
 
 /** When the return is due for this country and period. */
 const dueDate = computed(() =>
-  !period.value ? null : taxReturnDue(books.value.country, period.value.from, period.value.to, { basLodgment: books.value.basLodgment }),
+  !period.value ? null : taxReturnDue(books.value.country, period.value.from, period.value.to, { basLodgment: books.value.basLodgment, homeState: books.value.homeState }),
 );
 const returnTitle = computed(() => (form.value.kind === 'generic-tax' ? `${taxName.value} summary` : form.value.title));
 const pageTitle = computed(() => (form.value.kind === 'bas' ? 'BAS & GST' : returnTitle.value));
@@ -163,8 +163,11 @@ async function load() {
   }
 }
 
-// Switching periods picks up whatever was saved for it.
-watch(saved, (s) => {
+// Switching periods picks up whatever was saved for it. Keyed on which return
+// it is: a reload (after switching basis) makes a new object, and mustn't wipe
+// what's been typed or switch the basis back.
+watch(() => `${period.value?.from ?? ''}|${saved.value?.id ?? ''}`, () => {
+  const s = saved.value;
   adjustments.value = (s?.adjustments ?? []).map(({ gst: _, ...a }) => a);
   typed.value = Object.fromEntries(
     form.value.inputs.map((i) => [i.key, s?.inputs[i.key] ? toInput(s.inputs[i.key], books.value.currency) : '']),
@@ -404,7 +407,7 @@ async function exportGstr1Json() {
       title: 'GSTR-1 JSON saved',
       content: res.warnings.length
         ? `${res.warnings.length} warning(s): ${res.warnings[0]}`
-        : `B2B: ${res.summary.b2bCount}, B2CL: ${res.summary.b2clCount}, B2CS: ${res.summary.b2csRows}, Exports: ${res.summary.expCount}, HSN: ${res.summary.hsnRows}`,
+        : `B2B: ${res.summary.b2bCount}, B2CL: ${res.summary.b2clCount}, B2CS: ${res.summary.b2csRows}, Nil/exempt: ${res.summary.nilRows}, Exports: ${res.summary.expCount}, HSN: ${res.summary.hsnRows}`,
       tone: res.warnings.length ? 'warning' : 'success',
     });
   } catch (e) {

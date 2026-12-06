@@ -86,7 +86,7 @@ export const GB_PROFILE: CountryProfile = {
       'Advertising & Marketing': 'uk-advertising',
       'Bank Fees': 'uk-bank-charges',
       Contractors: 'uk-subcontractors',
-      Equipment: 'uk-depreciation',
+      Equipment: 'uk-capital-allowances',
       Insurance: 'uk-rent-rates-power',
       'Meals & Entertainment': 'uk-advertising',
       'Office Supplies': 'uk-phone-office',

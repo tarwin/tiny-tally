@@ -36,10 +36,13 @@ const sheet = ref<HTMLElement | null>(null);
 const META = {
   AU: { title: 'Business schedule', codeCol: 'Label', unmapped: 'a P8 label', openCode: 'K', closeCode: 'M', grossCode: '', expCode: '', netCode: 'C', carKey: 'au-motor-vehicle', carRate: 'cents per km', sourceLabel: 'the 2026 ATO instructions' },
   NZ: { title: 'IR10 summary', codeCol: 'Box', unmapped: 'an IR10 box', openCode: '3', closeCode: '5', grossCode: '6', expCode: '25', netCode: '27', carKey: 'nz-vehicle', carRate: 'kilometre rate', sourceLabel: 'the March 2026 IR10 form' },
-  GB: { title: 'Self-employment (SA103)', codeCol: 'Box', unmapped: 'an SA103 box', openCode: '', closeCode: '', grossCode: '', expCode: '20', netCode: '21', carKey: 'uk-car-travel', carRate: 'HMRC mileage rate', sourceLabel: 'HMRC SA103S / SA103F notes' },
+  GB: { title: 'Self-employment (SA103)', codeCol: 'Box', unmapped: 'an SA103 box', openCode: '', closeCode: '', grossCode: '', expCode: '', netCode: '', carKey: 'uk-car-travel', carRate: 'HMRC mileage rate', sourceLabel: 'HMRC SA103S / SA103F notes' },
   CA: { title: 'Business statement (T2125)', codeCol: 'Line', unmapped: 'a T2125 line', openCode: '8300', closeCode: '8500', grossCode: '8519', expCode: '9368', netCode: '9946', carKey: 'ca-vehicle', carRate: 'CRA per-km rate', sourceLabel: 'CRA Form T2125 guide (T4002)' },
 } as const;
 const meta = computed(() => META[country.value] ?? META.AU);
+// SA103F takes capital allowances (box 57) off net profit (box 47), so the UK totals span both.
+const expLabel = computed(() => (country.value === 'GB' ? 'Total expenses and capital allowances' : 'Total expenses'));
+const netSuffix = computed(() => (country.value === 'GB' ? ' after capital allowances' : ''));
 const title = computed(() => meta.value.title);
 const ukEstimate = computed(() => (country.value === 'GB' && report.value ? ukIncomeTaxEstimate(report.value.totals.net, year.value) : null));
 
@@ -129,8 +132,8 @@ function exportCsv() {
         ]
       : []),
     ['', 'Total income', '', csvMoney(r.totals.income)],
-    ['', 'Total expenses', '', csvMoney(r.totals.expenses)],
-    ['', 'Net profit', '', csvMoney(r.totals.net)],
+    ['', expLabel.value, '', csvMoney(r.totals.expenses)],
+    ['', `Net profit${netSuffix.value}`, '', csvMoney(r.totals.net)],
   ]);
 }
 </script>
@@ -215,8 +218,8 @@ function exportCsv() {
                 </td>
                 <td class="num">{{ money(l.total) }}</td>
               </tr>
-              <tr class="Report__total"><td>{{ meta.expCode }}</td><td>Total expenses</td><td class="num">{{ money(report.totals.expenses) }}</td></tr>
-              <tr class="Report__total grand"><td>{{ meta.netCode }}</td><td>Net {{ report.totals.net < 0 ? 'loss' : 'profit' }}</td><td class="num">{{ money(report.totals.net) }}</td></tr>
+              <tr class="Report__total"><td>{{ meta.expCode }}</td><td>{{ expLabel }}</td><td class="num">{{ money(report.totals.expenses) }}</td></tr>
+              <tr class="Report__total grand"><td>{{ meta.netCode }}</td><td>Net {{ report.totals.net < 0 ? 'loss' : 'profit' }}{{ netSuffix }}</td><td class="num">{{ money(report.totals.net) }}</td></tr>
             </tbody>
           </table>
           <div v-if="ukEstimate && report" class="Estimate">

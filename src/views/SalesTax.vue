@@ -73,9 +73,14 @@ async function load() {
   }
 }
 
-watch(saved, (s) => {
-  if (s) basis.value = s.basis;
-});
+// A period's saved return sets the basis once, when it's first shown: reloads
+// (after switching basis) make a new object, which mustn't switch it back.
+watch(
+  () => `${period.value?.from ?? ''}|${saved.value?.id ?? ''}`,
+  () => {
+    if (saved.value) basis.value = saved.value.basis;
+  },
+);
 watch([periodKey, basis], load);
 onMounted(() => {
   periodKey.value = (periods.value.find((p) => !p.current) ?? periods.value[0]).from;

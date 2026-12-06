@@ -21,6 +21,9 @@ export interface UkTaxYear {
   vatThreshold: number;
   /** Personal allowance and income tax brackets (England/Wales/NI, pence). */
   personalAllowance: number;
+  /** Income over which the personal allowance goes down £1 for every £2 (pence): £100,000. */
+  allowanceTaperFrom: number;
+  /** On total income, with the full allowance; ukIncomeTaxEstimate applies the bands to taxable income. */
   brackets: { over: number; pct: number }[];
   /** Class 4 NIC: rate between lower and upper profits limits, and above upper. */
   class4Lower: number;
@@ -44,6 +47,7 @@ const COMMON: Omit<UkTaxYear, 'year'> = {
   smallPoolLimit: 100_000,
   vatThreshold: 9_000_000,
   personalAllowance: 1_257_000,
+  allowanceTaperFrom: 10_000_000,
   brackets: [
     { over: 0, pct: 0 },
     { over: 1_257_000, pct: 20 },
@@ -90,13 +94,18 @@ export function ukSimplifiedWfh(annualHours: number, year: number): { deduction:
 export function ukIncomeTaxEstimate(profit: number, year: number) {
   const { rules } = ukTaxYear(year);
   const p = Math.max(0, profit);
-  let incomeTax = 0;
-  for (let i = 0; i < rules.brackets.length; i++) {
-    const top = rules.brackets[i + 1]?.over ?? Infinity;
-    if (p > rules.brackets[i].over) {
-      incomeTax += ((Math.min(p, top) - rules.brackets[i].over) * rules.brackets[i].pct) / 100;
-    }
-  }
+  // The personal allowance goes down £1 for every £2 over £100,000, so it's gone at £125,140.
+  const allowance = Math.max(0, rules.personalAllowance - Math.floor(Math.max(0, p - rules.allowanceTaperFrom) / 2));
+  const taxable = Math.max(0, p - allowance);
+  // The bands sit on taxable income: basic rate for the first £37,700, higher
+  // rate to £125,140, additional rate after (where there's no allowance left).
+  const [, basic, higher, additional] = rules.brackets;
+  const basicBand = higher.over - basic.over;
+  const additionalFrom = additional.over;
+  const incomeTax =
+    (Math.min(taxable, basicBand) * basic.pct) / 100 +
+    (Math.max(0, Math.min(taxable, additionalFrom) - basicBand) * higher.pct) / 100 +
+    (Math.max(0, taxable - additionalFrom) * additional.pct) / 100;
   const mainNic = p > rules.class4Lower
     ? ((Math.min(p, rules.class4Upper) - rules.class4Lower) * rules.class4MainPct) / 100
     : 0;

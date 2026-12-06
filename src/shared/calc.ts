@@ -103,7 +103,8 @@ export function cleanPasted(text: string) {
  * made "-12.50". Null if anything else is there: "4.d" isn't an amount.
  */
 export function amountText(text: string): string | null {
-  let t = text.trim();
+  // U+2212 minus and look-alikes (pasted from a spreadsheet or PDF) are a minus.
+  let t = text.replace(/[\u2212\u2012\u2013\u2014\uFE63\uFF0D]/g, '-').trim();
   const bracketed = /^\((.*)\)$/.exec(t);
   if (bracketed) t = `-${bracketed[1].trim()}`;
   t = t
