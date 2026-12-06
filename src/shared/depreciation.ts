@@ -33,8 +33,11 @@
 
 import { incomeYearOf, incomeYearRange } from './incomeYear';
 
-export type Country = 'AU' | 'NZ' | 'US';
-export type Method = 'writeoff' | 'pool' | 'dv' | 'pc' | 'sl' | 'expense' | 'macrs5' | 'macrs7';
+export type Country = 'AU' | 'NZ' | 'US' | 'GB' | 'CA';
+export type Method =
+  | 'writeoff' | 'pool' | 'dv' | 'pc' | 'sl' | 'expense' | 'macrs5' | 'macrs7'
+  | 'aia' | 'uk-main' | 'uk-special'
+  | 'cca8' | 'cca10' | 'cca12' | 'cca50';
 
 export const METHODS: Record<Country, { value: Method; label: string; help: string; needs?: 'life' | 'rate' }[]> = {
   AU: [
@@ -54,6 +57,25 @@ export const METHODS: Record<Country, { value: Method; label: string; help: stri
     { value: 'macrs7', label: 'MACRS 7-year', help: 'Office furniture and most equipment.' },
     { value: 'sl', label: 'Straight line', help: 'Evenly over its life, half a year the first year.', needs: 'life' },
   ],
+  GB: [
+    { value: 'aia', label: 'Annual Investment Allowance (100%)', help: 'Claim 100% of qualifying plant and machinery in year one (up to £1,000,000).' },
+    { value: 'uk-main', label: 'Main pool (18% WDA)', help: '18% writing-down allowance each year; full write-off when pool drops under £1,000.' },
+    { value: 'uk-special', label: 'Special rate pool (6% WDA)', help: '6% writing-down allowance (higher-emission cars, integral features).' },
+  ],
+  CA: [
+    { value: 'cca50', label: 'Class 50 — Computers (55%)', help: 'Computers and systems software: 55% declining balance (half-year rule in year one).' },
+    { value: 'cca8', label: 'Class 8 — Furniture & equipment (20%)', help: 'Office furniture, tools and general equipment: 20% declining balance.' },
+    { value: 'cca10', label: 'Class 10 — Vehicles (30%)', help: 'Motor vehicles: 30% declining balance.' },
+    { value: 'cca12', label: 'Class 12 — Small tools & software (100%)', help: 'Tools under $500 and application software: 100% in year one (50% half-year rule for software).' },
+  ],
+};
+
+/** Canada CRA CCA rates by class. */
+const CCA_RATE: Record<'cca8' | 'cca10' | 'cca12' | 'cca50', number> = {
+  cca8: 0.2,
+  cca10: 0.3,
+  cca12: 1.0,
+  cca50: 0.55,
 };
 
 /** IRS Pub 946 Table A-1: 200% declining balance, half-year convention (percent of cost). */
@@ -173,11 +195,28 @@ export function depreciationYear(
       switch (a.method) {
         case 'writeoff':
         case 'expense':
+        case 'aia':
           dep = isNew ? opening : 0;
           break;
         case 'pool':
           dep = opening * (isNew ? 0.15 : 0.3);
           break;
+        case 'uk-main':
+          dep = opening * 0.18;
+          break;
+        case 'uk-special':
+          dep = opening * 0.06;
+          break;
+        case 'cca8':
+        case 'cca10':
+        case 'cca12':
+        case 'cca50': {
+          const cca = CCA_RATE[a.method];
+          // CRA half-year rule in year of acquisition (except 100% small tools under $500).
+          const factor = isNew && a.method !== 'cca12' ? 0.5 : 1;
+          dep = opening * cca * factor;
+          break;
+        }
         case 'dv':
           dep = country === 'NZ'
             ? (isNew && nzBoost ? nzBoost + (opening - nzBoost) * rate * (months(held, to) / 12) : opening * rate * (months(held, to) / 12))
@@ -198,8 +237,8 @@ export function depreciationYear(
           break;
         }
       }
-      // NZ: none in the year it's sold. AU pool disposals are reconciled across the whole pool below.
-      if (soldYear === y && country === 'NZ') dep = 0;
+      // NZ & UK WDA & CA CCA: no normal depreciation in the year an asset is sold (balancing adjustment applies).
+      if (soldYear === y && (country === 'NZ' || country === 'GB' || country === 'CA')) dep = 0;
       dep = Math.max(0, Math.min(opening, Math.round(dep)));
       const closing = opening - dep;
       const pct = Math.max(0, Math.min(100, a.businessPct)) / 100;
@@ -305,6 +344,23 @@ export function depreciationYear(
             }
           }
           for (const r of pool) value.set(r.id, r.closing);
+        }
+      }
+    }
+    // UK small pools write-off: when remaining Main or Special pool balance is £1,000 or less, write off in full.
+    if (country === 'GB') {
+      for (const m of ['uk-main', 'uk-special'] as const) {
+        const pool = out.filter((r) => r.method === m && !r.disposal);
+        const left = pool.reduce((t, r) => t + r.opening, 0);
+        if (left > 0 && left <= limits(y).writeOff) {
+          for (const r of pool) {
+            const a = assets.find((x) => x.id === r.id)!;
+            const pct = Math.max(0, Math.min(100, a.businessPct)) / 100;
+            r.depreciation = r.opening;
+            r.claimed = Math.round(r.depreciation * pct);
+            r.closing = 0;
+            value.set(r.id, 0);
+          }
         }
       }
     }

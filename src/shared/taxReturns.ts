@@ -11,7 +11,9 @@
 // the guidance and move the date on (RELEASING.md).
 // No tjs:* imports and no Intl here: this file ships in both.
 
-export type ReturnKind = 'bas' | 'nz-gst' | 'in-gst' | 'ca-gst' | 'uk-vat' | 'generic-tax';
+import { inItcSetOff, roundRupee } from './india';
+
+export type ReturnKind = 'bas' | 'nz-gst' | 'in-gst' | 'ca-gst' | 'uk-vat' | 'sg-gst' | 'ie-vat' | 'za-vat' | 'us-sales-tax' | 'generic-tax';
 
 /** Worked out from transactions, in cents, keyed by box. */
 export type ReturnFigures = Record<string, number>;
@@ -269,7 +271,7 @@ export interface RuleSet {
   form: ReturnForm;
 }
 
-// India: a summary to file GSTR-1 and GSTR-3B from. Not the forms themselves.
+// India: a summary to file GSTR-1 and GSTR-3B from.
 const IN_GST: ReturnForm = {
   kind: 'in-gst',
   title: 'GST summary',
@@ -277,46 +279,76 @@ const IN_GST: ReturnForm = {
   authority: 'the GST portal',
   lodgeWhere: 'the GST portal or your accountant',
   inputs: [],
-  filters: ['Taxable', 'Zero-rated', 'Exempt', 'Credits'],
+  filters: ['Taxable', 'Zero-rated', 'Exempt', 'Credits', 'RCM'],
   wholeDollars: false,
   rows(f) {
+    const rcmTax = f.rcmTax ?? 0;
+    const itcIgst = f.itcIgst ?? 0;
+    const itcCgst = f.itcCgst ?? 0;
+    const itcSgst = f.itcSgst ?? 0;
+    const hasSplit = itcIgst > 0 || itcCgst > 0 || itcSgst > 0;
+    const setOff = inItcSetOff({
+      outIgst: f.igst ?? 0,
+      outCgst: f.cgst ?? 0,
+      outSgst: f.sgst ?? 0,
+      itcIgst,
+      itcCgst,
+      itcSgst,
+    });
+    const net = inGstNet(f);
     return [
-      { section: 'Sales', code: 'Taxable', label: 'Taxable value of sales', value: f.taxable },
+      { section: 'Sales (GSTR-3B Table 3.1)', code: 'Taxable', label: 'Taxable value of sales', value: f.taxable },
       { code: 'Zero-rated', label: 'Zero-rated sales and exports', value: f.zero },
       { code: 'Exempt', label: 'Exempt sales', value: f.exempt },
       { section: 'GST on sales', code: 'IGST', label: 'Integrated tax', value: f.igst },
       { code: 'CGST', label: 'Central tax', value: f.cgst },
       { code: 'SGST', label: 'State or UT tax', value: f.sgst },
-      { section: 'Purchases', code: 'Credits', label: 'Purchases with GST', help: 'Before GST', value: f.purchases },
-      { code: 'ITC', label: 'Input tax credit', help: 'Check the split by head against GSTR-2B on the portal', value: f.itc },
-      { section: 'Summary', code: 'Net', label: inGstNet(f) >= 0 ? 'GST to pay' : 'Credit carried forward', value: Math.abs(inGstNet(f)), grand: true },
+      ...(rcmTax > 0 ? [{ code: '3.1(d)', label: 'Reverse charge (RCM) payable in cash', help: 'Must be paid via Electronic Cash Ledger (cannot be set off with ITC)', value: rcmTax }] : []),
+      { section: 'Purchases & ITC (GSTR-3B Table 4)', code: 'Credits', label: 'Purchases with GST', help: 'Before GST', value: f.purchases },
+      { code: 'ITC', label: 'Total input tax credit', help: 'Check the split by head against GSTR-2B on the portal', value: f.itc },
+      ...(hasSplit
+        ? [
+            { code: 'ITC-I', label: 'ITC: Integrated tax (IGST)', value: itcIgst, info: true },
+            { code: 'ITC-C', label: 'ITC: Central tax (CGST)', value: itcCgst, info: true },
+            { code: 'ITC-S', label: 'ITC: State or UT tax (SGST)', value: itcSgst, info: true },
+          ]
+        : []),
+      { section: 'Summary', code: 'Net', label: net >= 0 ? 'GST to pay (rounded to nearest rupee: Section 170)' : 'Credit carried forward', value: net >= 0 ? roundRupee(net) : Math.abs(net), grand: true },
+      ...(hasSplit
+        ? [
+            { section: 'Rule 88A set-off (IGST credit used first)', code: 'Cash', label: 'Forward-charge cash payable after Rule 88A set-off', help: rcmTax > 0 ? 'Plus RCM payable in cash above' : 'IGST credit is applied before CGST and SGST credits', value: roundRupee(setOff.cashTotal), info: true },
+            ...(setOff.carryTotal > 0 ? [{ code: 'Carry', label: 'ITC carried forward', value: setOff.carryTotal, info: true }] : []),
+          ]
+        : []),
     ];
   },
   net: (f) => inGstNet(f),
   headline: (f) => [
-    { label: 'GST on sales', value: f.igst + f.cgst + f.sgst },
+    { label: 'GST on sales', value: f.igst + f.cgst + f.sgst + (f.rcmTax ?? 0) },
     { label: 'Input tax credit', value: f.itc },
   ],
   steps: [
-    'Check the figures. Click through the transactions below if something looks off.',
-    'File your sales in GSTR-1 on the GST portal, invoice by invoice.',
-    'Compare the input tax credit with GSTR-2B, then file GSTR-3B and pay what it shows.',
+    'Check the figures and export GSTR-1 JSON for the GST Offline Tool or portal.',
+    'Reconcile ITC by head (IGST/CGST/SGST) against GSTR-2B on the portal.',
+    'File GSTR-3B (applying IGST credit first under Rule 88A) and pay any RCM and net cash tax.',
   ],
   note:
-    "A summary from your books, not a filed return. Figures are in rupees and paise; the portal's own figures can differ by rounding. " +
-    'Reverse-charge purchases and credit blocked by law aren\'t worked out here.',
+    'A summary from your books, not a filed return. Net payable is rounded to the nearest rupee per CGST Section 170. ' +
+    'Mark blocked credits (Section 17(5), e.g. meals) as Exempt or set Claimable tax to 0% on the category.',
 };
 
-const inGstNet = (f: ReturnFigures) => f.igst + f.cgst + f.sgst - f.itc;
+const inGstNet = (f: ReturnFigures) => f.igst + f.cgst + f.sgst + (f.rcmTax ?? 0) - f.itc;
 
 // Canada: the lines of the GST/HST return, to type into NETFILE or My Business
 // Account. Tax is reported on paid and unpaid invoices alike (RC4022), so these
 // read the accrual ledger whatever the basis.
 const caLine = (f: ReturnFigures, inputs: ReturnInputs) => {
-  const l105 = f['103'] + (inputs.l104 ?? 0);
-  const l108 = f['106'] + (inputs.l107 ?? 0);
+  const l103 = f.quickMethod ? (f.quickRemittance ?? f['103']) : f['103'];
+  const l106 = f.quickMethod ? (f.quickCredit ?? 0) : f['106'];
+  const l105 = l103 + (inputs.l104 ?? 0);
+  const l108 = l106 + (inputs.l107 ?? 0);
   const l109 = l105 - l108;
-  return { l105, l108, l109, due: l109 - (inputs.l110 ?? 0) - (inputs.l111 ?? 0) };
+  return { l103, l105, l106, l108, l109, due: l109 - (inputs.l110 ?? 0) - (inputs.l111 ?? 0) };
 };
 
 const CA_GST: ReturnForm = {
@@ -335,24 +367,33 @@ const CA_GST: ReturnForm = {
   wholeDollars: false,
   rows(f, inputs) {
     const c = caLine(f, inputs);
+    const hasProv = (f.provCollected ?? 0) !== 0 || (f.provCredits ?? 0) !== 0;
+    const provNet = (f.provCollected ?? 0) - (f.provCredits ?? 0);
     return [
-      { section: 'Sales', code: '101', label: 'Sales and other revenue', help: 'Before tax, including zero-rated and exempt supplies', value: f['101'] },
-      { section: 'Net tax', code: '103', label: 'GST/HST collected or collectible', help: 'On paid and unpaid invoices', value: f['103'] },
+      { section: f.quickMethod ? 'Sales (CRA Quick Method)' : 'Sales', code: '101', label: f.quickMethod ? 'Sales and other revenue (tax-included under Quick Method)' : 'Sales and other revenue', help: f.quickMethod ? 'Includes GST/HST collected' : 'Before tax, including zero-rated and exempt supplies', value: f.quickMethod ? (f['101'] + f['103']) : f['101'] },
+      { section: 'Net tax', code: '103', label: f.quickMethod ? 'Quick Method remittance (rate × tax-included sales)' : 'GST/HST collected or collectible', help: f.quickMethod ? 'Computed at your CRA Quick Method rate in Settings' : 'On paid and unpaid invoices', value: c.l103 },
       { code: '104', label: 'Adjustments to add', value: inputs.l104 ?? 0, input: 'l104' },
       { code: '105', label: 'Total GST/HST and adjustments (103 + 104)', value: c.l105 },
-      { code: '106', label: 'Input tax credits', help: 'GST/HST paid or payable on purchases', value: f['106'] },
+      { code: '106', label: f.quickMethod ? '1% Quick Method credit (first $30,000)' : 'Input tax credits', help: f.quickMethod ? 'Plus any capital-property ITCs in Line 107' : 'GST/HST paid or payable on purchases (50% on Meals & Entertainment)', value: c.l106 },
       { code: '107', label: 'Adjustments to deduct', value: inputs.l107 ?? 0, input: 'l107' },
       { code: '108', label: 'Total credits and adjustments (106 + 107)', value: c.l108 },
       { code: '109', label: 'Net tax (105 − 108)', value: c.l109 },
       { section: 'Payments and rebates', code: '110', label: 'Instalments paid', value: inputs.l110 ?? 0, input: 'l110' },
       { code: '111', label: 'Rebates', value: inputs.l111 ?? 0, input: 'l111' },
       { section: 'Summary', code: c.due >= 0 ? '115' : '114', label: c.due >= 0 ? 'To pay the CRA' : 'Refund from the CRA', value: Math.abs(c.due), grand: true },
+      ...(hasProv
+        ? [
+            { section: 'Provincial sales tax (filed separately)', code: 'Prov-Out', label: 'Provincial tax collected (PST / RST / QST)', value: f.provCollected ?? 0, info: true },
+            ...((f.provCredits ?? 0) !== 0 ? [{ code: 'Prov-In', label: 'Provincial input tax refunds (QST ITR)', value: f.provCredits ?? 0, info: true }] : []),
+            { code: 'Prov-Net', label: provNet >= 0 ? 'Net provincial tax to remit' : 'Provincial tax refund', value: Math.abs(provNet), info: true },
+          ]
+        : []),
     ];
   },
   net: (f, inputs) => caLine(f, inputs).due,
   headline: (f) => [
-    { label: 'GST/HST collected (103)', value: f['103'] },
-    { label: 'Input tax credits (106)', value: f['106'] },
+    { label: 'GST/HST collected (103)', value: f.quickMethod ? (f.quickRemittance ?? f['103']) : f['103'] },
+    { label: f.quickMethod ? 'Quick Method credit (106)' : 'Input tax credits (106)', value: f.quickMethod ? (f.quickCredit ?? 0) : f['106'] },
   ],
   steps: [
     'Check the figures. Click through the transactions below if something looks off.',
@@ -360,8 +401,8 @@ const CA_GST: ReturnForm = {
     'Type the figures into GST/HST NETFILE or My Business Account, or send them to your accountant.',
   ],
   note:
-    "GST/HST only. PST, RST and QST are separate taxes with their own returns, and aren't worked out here. " +
-    "Only half the tax on meals and entertainment can be claimed: enter that half as the tax on those transactions. The Quick Method isn't worked out here.",
+    'Federal GST/HST lines (101 to 115) exclude provincial PST/RST/QST, which are summarised separately below when provincial tax tracking is turned on in Settings. ' +
+    'Meals & Entertainment defaults to 50% claimable ITC.',
 };
 
 // The UK's nine boxes (VAT Notice 700/12). Boxes 6 to 9 go in whole pounds.
@@ -411,6 +452,121 @@ const UK_VAT: ReturnForm = {
     "Boxes 6 to 9 are in whole pounds, with pence dropped. Reverse charge, the Flat Rate Scheme and partial exemption aren't worked out here: ask your accountant if they apply to you.",
 };
 
+const SG_GST: ReturnForm = {
+  kind: 'sg-gst',
+  title: 'GST Form F5',
+  short: 'GST F5',
+  authority: 'IRAS',
+  lodgeWhere: 'IRAS myTax Portal',
+  inputs: [],
+  filters: ['1', '2', '3', '5', '6', '7'],
+  wholeDollars: false,
+  rows(f) {
+    const b1 = f['1'] ?? 0;
+    const b2 = f['2'] ?? 0;
+    const b3 = f['3'] ?? 0;
+    const b4 = b1 + b2 + b3;
+    const b6 = f['6'] ?? 0;
+    const b7 = f['7'] ?? 0;
+    const b8 = b6 - b7;
+    return [
+      { section: 'Supplies (excluding GST)', code: '1', label: 'Total value of standard-rated supplies', value: b1 },
+      { code: '2', label: 'Total value of zero-rated supplies', value: b2 },
+      { code: '3', label: 'Total value of exempt supplies', value: b3 },
+      { code: '4', label: 'Total value of supplies (Box 1 + Box 2 + Box 3)', value: b4 },
+      { section: 'Purchases (excluding GST)', code: '5', label: 'Total value of taxable purchases', value: f['5'] ?? 0 },
+      { section: 'GST', code: '6', label: 'Output tax due', value: b6 },
+      { code: '7', label: 'Input tax and refunds claimed', value: b7 },
+      { section: 'Summary', code: '8', label: b8 >= 0 ? 'Net GST to pay IRAS' : 'Net GST to claim from IRAS', value: Math.abs(b8), grand: true },
+    ];
+  },
+  net: (f) => (f['6'] ?? 0) - (f['7'] ?? 0),
+  headline: (f) => [
+    { label: 'Output tax (Box 6)', value: f['6'] ?? 0 },
+    { label: 'Input tax (Box 7)', value: f['7'] ?? 0 },
+  ],
+  steps: [
+    'Review standard-rated, zero-rated and exempt supplies and taxable purchases below.',
+    'Log in to IRAS myTax Portal and enter Boxes 1 to 8 on GST Form F5.',
+    'Pay any net GST due within 1 month after the end of the accounting period.',
+  ],
+  note: 'IRAS GST Form F5 (9% standard rate from 1 January 2024). Boxes 1–5 exclude GST; Box 6–8 are GST amounts.',
+};
+
+const IE_VAT: ReturnForm = {
+  kind: 'ie-vat',
+  title: 'VAT3 return',
+  short: 'VAT3',
+  authority: 'Revenue',
+  lodgeWhere: 'Revenue Online Service (ROS)',
+  inputs: [
+    { key: 'e1', label: 'E1 (EU goods supplied)' },
+    { key: 'e2', label: 'E2 (EU goods acquired)' },
+  ],
+  filters: ['T1', 'T2', 'ES1', 'ES2'],
+  wholeDollars: false,
+  rows(f, inputs) {
+    const t1 = f.T1 ?? 0;
+    const t2 = f.T2 ?? 0;
+    const net = t1 - t2;
+    return [
+      { section: 'VAT', code: 'T1', label: 'VAT on sales (including EU reverse-charge self-assessment)', value: t1 },
+      { code: 'T2', label: 'VAT on purchases (including EU reverse-charge input credit)', value: t2 },
+      { section: 'Summary', code: net >= 0 ? 'T3' : 'T4', label: net >= 0 ? 'VAT payable to Revenue' : 'VAT repayable by Revenue', value: Math.abs(net), grand: true },
+      { section: 'EU trade & VIES', code: 'E1', label: 'Total goods to other EU countries', value: inputs.e1 ?? 0, input: 'e1' },
+      { code: 'E2', label: 'Total goods from other EU countries', value: inputs.e2 ?? 0, input: 'e2' },
+      { code: 'ES1', label: 'Total services supplied to other EU countries (VIES / RCS)', value: f.ES1 ?? 0, info: true },
+      { code: 'ES2', label: 'Total services received from other EU countries (RC)', value: f.ES2 ?? 0, info: true },
+    ];
+  },
+  net: (f) => (f.T1 ?? 0) - (f.T2 ?? 0),
+  headline: (f) => [
+    { label: 'VAT on sales (T1)', value: f.T1 ?? 0 },
+    { label: 'VAT on purchases (T2)', value: f.T2 ?? 0 },
+  ],
+  steps: [
+    'Review T1, T2 and EU B2B reverse-charge totals (ES1/ES2) below.',
+    'File your VAT3 return on ROS by the 23rd of the following month (19th on paper).',
+    'If ES1 is non-zero, also file a VIES statement with Revenue.',
+  ],
+  note: 'Irish Revenue VAT3 return. Reverse-charge B2B purchases (RC) self-assess 23% VAT into both T1 and T2 and record the net value in ES2.',
+};
+
+const ZA_VAT: ReturnForm = {
+  kind: 'za-vat',
+  title: 'VAT201 return',
+  short: 'VAT201',
+  authority: 'SARS',
+  lodgeWhere: 'SARS eFiling',
+  inputs: [],
+  filters: ['1', '2', '3', '14', '15'],
+  wholeDollars: false,
+  rows(f) {
+    const out = f['4'] ?? 0;
+    const inp = (f['14'] ?? 0) + (f['15'] ?? 0);
+    const net = out - inp;
+    return [
+      { section: 'Output tax', code: '1', label: 'Standard-rated supplies (including 15% VAT)', value: f['1'] ?? 0 },
+      { code: '2', label: 'Zero-rated supplies', value: f['2'] ?? 0 },
+      { code: '3', label: 'Exempt and non-supplies', value: f['3'] ?? 0 },
+      { code: '4', label: 'Output tax (15/115 of Field 1)', value: out },
+      { section: 'Input tax', code: '14', label: 'Input tax on capital goods', value: f['14'] ?? 0 },
+      { code: '15', label: 'Input tax on other goods and services', value: f['15'] ?? 0 },
+      { section: 'Summary', code: '20', label: net >= 0 ? 'VAT payable to SARS' : 'VAT refundable by SARS', value: Math.abs(net), grand: true },
+    ];
+  },
+  net: (f) => (f['4'] ?? 0) - ((f['14'] ?? 0) + (f['15'] ?? 0)),
+  headline: (f) => [
+    { label: 'Output tax (Field 4)', value: f['4'] ?? 0 },
+    { label: 'Input tax (Fields 14–15)', value: (f['14'] ?? 0) + (f['15'] ?? 0) },
+  ],
+  steps: [
+    'Review standard-rated, zero-rated and exempt supplies and input tax claims below.',
+    'Submit your VAT201 on SARS eFiling and pay by the last business day of the month following the tax period.',
+  ],
+  note: 'SARS VAT201 return at 15% VAT. Entertainment and motor car expenses are generally denied input VAT (mark them Exempt).',
+};
+
 const GENERIC_TAX: ReturnForm = {
   kind: 'generic-tax',
   title: 'Tax summary',
@@ -445,6 +601,35 @@ const GENERIC_TAX: ReturnForm = {
     'Use these totals to complete your local tax return or send them to your accountant.',
   ],
   note: 'A generic summary from your transactions. Check local rounding and reporting rules with your accountant.',
+};
+
+const US_SALES_TAX: ReturnForm = {
+  kind: 'us-sales-tax',
+  title: 'Sales tax return',
+  short: 'Sales tax return',
+  authority: 'your state',
+  lodgeWhere: "your state's sales tax portal",
+  inputs: [],
+  filters: ['TAX', 'NON'],
+  wholeDollars: false,
+  rows(f) {
+    return [
+      { section: 'Sales', code: 'Total', label: 'Total sales (before tax)', value: f.totalSales ?? 0 },
+      { code: 'Taxable', label: 'Taxable sales', value: f.taxableSales ?? 0 },
+      { code: 'Exempt', label: 'Non-taxable sales', value: f.nonTaxableSales ?? 0 },
+      { section: 'Summary', code: 'Tax', label: 'Sales tax collected', value: f.taxCollected ?? 0, grand: true },
+    ];
+  },
+  net: (f) => f.taxCollected ?? 0,
+  headline: (f) => [
+    { label: 'Taxable sales', value: f.taxableSales ?? 0 },
+    { label: 'Sales tax collected', value: f.taxCollected ?? 0 },
+  ],
+  steps: [
+    'Review taxable and non-taxable sales below, grouped by tax rate.',
+    "File your state sales tax return in your state's online portal.",
+  ],
+  note: 'Marks the period as filed and locks transactions up to the period end.',
 };
 
 /** Oldest first. When a form changes, add a rule set with its own form; when re-checked, move checkedUntil on. */
@@ -499,6 +684,46 @@ export const RETURN_RULES: Record<ReturnKind, RuleSet[]> = {
       form: UK_VAT,
     },
   ],
+  'sg-gst': [
+    {
+      id: 'sg-gst-2024',
+      name: 'IRAS GST Form F5 (9% rate from January 2024)',
+      checkedAgainst: 'IRAS GST F5 filing guide, checked November 2026',
+      from: '2024-01-01',
+      checkedUntil: '2027-12-31',
+      form: SG_GST,
+    },
+  ],
+  'ie-vat': [
+    {
+      id: 'ie-vat-2025',
+      name: 'Revenue VAT3 return',
+      checkedAgainst: 'Revenue.ie VAT3 and VIES guidance, checked November 2026',
+      from: '2021-01-01',
+      checkedUntil: '2027-12-31',
+      form: IE_VAT,
+    },
+  ],
+  'za-vat': [
+    {
+      id: 'za-vat-2018',
+      name: 'SARS VAT201 return (15% VAT)',
+      checkedAgainst: 'SARS VAT 404 guide, checked November 2026',
+      from: '2018-04-01',
+      checkedUntil: '2027-12-31',
+      form: ZA_VAT,
+    },
+  ],
+  'us-sales-tax': [
+    {
+      id: 'us-sales-tax-1',
+      name: 'US state sales tax return',
+      checkedAgainst: 'State sales tax collection totals',
+      from: '2000-01-01',
+      checkedUntil: '2099-12-31',
+      form: US_SALES_TAX,
+    },
+  ],
   'generic-tax': [
     {
       id: 'generic-tax-1',
@@ -531,6 +756,10 @@ export const RETURN_FORMS: Record<ReturnKind, ReturnForm> = {
   'in-gst': RETURN_RULES['in-gst'][RETURN_RULES['in-gst'].length - 1].form,
   'ca-gst': RETURN_RULES['ca-gst'][RETURN_RULES['ca-gst'].length - 1].form,
   'uk-vat': RETURN_RULES['uk-vat'][RETURN_RULES['uk-vat'].length - 1].form,
+  'sg-gst': RETURN_RULES['sg-gst'][RETURN_RULES['sg-gst'].length - 1].form,
+  'ie-vat': RETURN_RULES['ie-vat'][RETURN_RULES['ie-vat'].length - 1].form,
+  'za-vat': RETURN_RULES['za-vat'][RETURN_RULES['za-vat'].length - 1].form,
+  'us-sales-tax': RETURN_RULES['us-sales-tax'][RETURN_RULES['us-sales-tax'].length - 1].form,
   'generic-tax': RETURN_RULES['generic-tax'][RETURN_RULES['generic-tax'].length - 1].form,
 };
 

@@ -130,3 +130,54 @@ export function exportEndorsement(mode: 'lut' | 'igst') {
     ? 'SUPPLY MEANT FOR EXPORT ON PAYMENT OF INTEGRATED TAX'
     : 'SUPPLY MEANT FOR EXPORT UNDER BOND OR LETTER OF UNDERTAKING WITHOUT PAYMENT OF INTEGRATED TAX';
 }
+
+/** CGST Act Section 170: round tax payable to the nearest whole rupee (50 paise rounds up). */
+export function roundRupee(paise: number): number {
+  return Math.round(paise / 100) * 100;
+}
+
+/**
+ * CGST Rule 88A ITC set-off order:
+ * 1. IGST credit must be exhausted first against IGST, then CGST/SGST.
+ * 2. CGST credit offsets CGST, then remaining IGST (never SGST).
+ * 3. SGST credit offsets SGST, then remaining IGST (never CGST).
+ */
+export function inItcSetOff(p: {
+  outIgst: number;
+  outCgst: number;
+  outSgst: number;
+  itcIgst: number;
+  itcCgst: number;
+  itcSgst: number;
+}) {
+  let oI = Math.max(0, p.outIgst);
+  let oC = Math.max(0, p.outCgst);
+  let oS = Math.max(0, p.outSgst);
+  let cI = Math.max(0, p.itcIgst);
+  let cC = Math.max(0, p.itcCgst);
+  let cS = Math.max(0, p.itcSgst);
+
+  // 1. IGST credit -> IGST, then CGST, then SGST
+  let u = Math.min(cI, oI); oI -= u; cI -= u;
+  u = Math.min(cI, oC); oC -= u; cI -= u;
+  u = Math.min(cI, oS); oS -= u; cI -= u;
+
+  // 2. CGST credit -> CGST, then IGST
+  u = Math.min(cC, oC); oC -= u; cC -= u;
+  u = Math.min(cC, oI); oI -= u; cC -= u;
+
+  // 3. SGST credit -> SGST, then IGST
+  u = Math.min(cS, oS); oS -= u; cS -= u;
+  u = Math.min(cS, oI); oI -= u; cS -= u;
+
+  return {
+    cashIgst: oI,
+    cashCgst: oC,
+    cashSgst: oS,
+    cashTotal: oI + oC + oS,
+    carryIgst: cI,
+    carryCgst: cC,
+    carrySgst: cS,
+    carryTotal: cI + cC + cS,
+  };
+}

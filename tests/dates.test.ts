@@ -42,7 +42,7 @@ test('a period that starts mid-month reads in the same order', () => {
 });
 
 test('books start with their country\'s order, and can change it', async () => {
-  const start: Record<Country, string> = { AU: 'dmy', CA: 'mdy', GB: 'dmy', IN: 'dmy', NZ: 'dmy', US: 'mdy', OTHER: 'dmy' };
+  const start: Record<Country, string> = { AU: 'dmy', CA: 'mdy', GB: 'dmy', IE: 'dmy', IN: 'dmy', NZ: 'dmy', SG: 'dmy', US: 'mdy', ZA: 'dmy', OTHER: 'dmy' };
   for (const country of Object.keys(COUNTRIES) as Country[]) {
     const b = await makeBooks({ name: 'Test', country, fiscalYearStart: COUNTRIES[country].fiscalYearStart, taxEnabled: false });
     b.run(() => {
@@ -56,7 +56,7 @@ test('books start with their country\'s order, and can change it', async () => {
 });
 
 test("books start on their country's paper, and can change it", async () => {
-  const start: Record<Country, string> = { AU: 'a4', CA: 'letter', GB: 'a4', IN: 'a4', NZ: 'a4', US: 'letter', OTHER: 'a4' };
+  const start: Record<Country, string> = { AU: 'a4', CA: 'letter', GB: 'a4', IE: 'a4', IN: 'a4', NZ: 'a4', SG: 'a4', US: 'letter', ZA: 'a4', OTHER: 'a4' };
   for (const country of Object.keys(COUNTRIES) as Country[]) {
     const b = await makeBooks({ name: 'Test', country, fiscalYearStart: COUNTRIES[country].fiscalYearStart, taxEnabled: false });
     b.run(() => {

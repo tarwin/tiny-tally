@@ -71,6 +71,35 @@ const reports = computed(() => [
         body: 'Contractors you paid enough to send a 1099-NEC, with their W-9 details and anything missing.',
       }]
     : []),
+  ...(books.value.country === 'IN'
+    ? [{
+        to: '/reports/india-tax',
+        icon: 'mdi:file-document-outline',
+        title: 'TDS & Section 44ADA',
+        body: 'TDS deducted by clients (for Form 26AS/AIS), Section 44ADA presumptive profit, and advance tax dates.',
+      }]
+    : []),
+  ...(books.value.country === 'GB'
+    ? [{
+        to: '/reports/income-tax-return',
+        icon: 'mdi:file-document-outline',
+        title: 'Self-employment (SA103)',
+        body: 'Profit & Loss mapped to HMRC SA103 boxes, with mileage, simplified home office and rough tax estimate.',
+      }]
+    : []),
+  ...(books.value.country === 'CA'
+    ? [{
+        to: '/reports/income-tax-return',
+        icon: 'mdi:file-document-outline',
+        title: 'Business statement (T2125)',
+        body: 'Profit & Loss mapped to CRA Form T2125 lines, with vehicle expenses and business-use-of-home.',
+      }, {
+        to: '/reports/t4a',
+        icon: 'mdi:account-tie-outline',
+        title: 'T4A contractors (Box 048)',
+        body: 'Contractors paid $500 or more in the calendar year, for T4A slips due at the end of February.',
+      }]
+    : []),
   ...(books.value.country === 'AU' || books.value.country === 'NZ'
     ? [{
         to: '/reports/income-tax-return',

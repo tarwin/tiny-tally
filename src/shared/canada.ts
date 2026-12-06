@@ -31,6 +31,25 @@ export const CA_OTHER_TAX: Record<string, string> = {
   SK: 'PST',
 };
 
+export interface CaProvTaxDef {
+  province: string;
+  name: string;
+  ratePpm: number;
+  /** True for Québec QST (input tax refunds allowed); false for BC/SK PST and MB RST. */
+  claimable: boolean;
+  agency: string;
+}
+
+export const CA_PROV_TAX: Record<string, CaProvTaxDef> = {
+  BC: { province: 'BC', name: 'PST', ratePpm: 70_000, claimable: false, agency: 'BC Ministry of Finance' },
+  SK: { province: 'SK', name: 'PST', ratePpm: 60_000, claimable: false, agency: 'Saskatchewan Finance' },
+  MB: { province: 'MB', name: 'RST', ratePpm: 70_000, claimable: false, agency: 'Manitoba Finance' },
+  QC: { province: 'QC', name: 'QST', ratePpm: 99_750, claimable: true, agency: 'Revenu Québec' },
+};
+
+export const caProvTax = (province: string | null | undefined): CaProvTaxDef | null =>
+  province && province in CA_PROV_TAX ? CA_PROV_TAX[province] : null;
+
 const GST = 50_000;
 
 /** The GST/HST rate for a supply made in a province on a date. No province: the 5% GST. */

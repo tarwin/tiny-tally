@@ -1,6 +1,7 @@
 // Typed front door to the backend (backend/main.ts). Keep names in sync.
 import type { BackupPlan } from '../shared/backups';
 import type { Country, DateFormat, PaperSize, TaxFrequency } from '../shared/countries';
+import type { Gstr1Result } from '../shared/gstr1';
 import type { Adjustment, AdjustmentContext, ReturnFigures, ReturnInputs, ReturnKind, RuleStatus } from '../shared/taxReturns';
 import type { TaxCode } from '../shared/tax';
 import type { TemplateLayout } from '../shared/templateLayout';
@@ -65,6 +66,16 @@ export interface BooksSettings {
   taxClaimable: boolean;
   /** Restart document numbering at 1 for each financial year prefix. */
   resetNumberingYearly: boolean;
+  /** Canada: track provincial sales tax (BC/SK PST, MB RST, QC QST) alongside federal GST. */
+  provTaxEnabled: boolean;
+  /** Canada: provincial tax registration number. */
+  provTaxId: string;
+  /** Canada: CRA Quick Method of accounting for GST/HST. */
+  caQuickMethod: boolean;
+  /** Canada: CRA Quick Method remittance rate (ppm). */
+  caQuickRatePpm: number;
+  /** Locale override for printed/PDF documents ('' = country default). */
+  documentLocale: string;
 }
 
 export interface Books extends BooksSettings {
@@ -360,6 +371,8 @@ export interface YearInputs {
   homeArea?: number;
   premisesCosts?: number;
   incomeTaxPct?: number;
+  qbiDeduction?: boolean;
+  stateTaxPct?: number;
   priorYearTax?: number;
   twoYearsAgoTax?: number;
   priorYearHighIncome?: boolean;
@@ -458,8 +471,11 @@ export interface EstimatedTaxReport {
   profitSoFar: number;
   profit: number;
   selfEmployment: { netEarnings: number; tax: number; halfDeduction: number; wageBase: number };
+  qbi: number;
   incomeTaxPct: number;
   incomeTax: number;
+  stateTaxPct: number;
+  stateTax: number;
   projectedTax: number;
   safeHarbor: number | null;
   target: number;
@@ -485,7 +501,7 @@ export interface IncomeReturnLine {
 }
 
 export interface IncomeReturnReport {
-  country: 'AU' | 'NZ';
+  country: 'AU' | 'NZ' | 'GB' | 'CA';
   title: string;
   source: string;
   checked: string;
@@ -599,7 +615,10 @@ export interface AssetBought {
   writeOff: boolean;
 }
 
-export type DepreciationMethod = 'writeoff' | 'pool' | 'dv' | 'pc' | 'sl' | 'expense' | 'macrs5' | 'macrs7';
+export type DepreciationMethod =
+  | 'writeoff' | 'pool' | 'dv' | 'pc' | 'sl' | 'expense' | 'macrs5' | 'macrs7'
+  | 'aia' | 'uk-main' | 'uk-special'
+  | 'cca8' | 'cca10' | 'cca12' | 'cca50';
 
 export interface Asset {
   id: number;
@@ -641,7 +660,7 @@ export interface AssetRegister {
   year: number;
   from: string;
   to: string;
-  country: 'AU' | 'NZ' | 'US';
+  country: 'AU' | 'NZ' | 'US' | 'GB' | 'CA';
   limit: number;
   rows: AssetYearRow[];
   others: Asset[];
@@ -758,6 +777,14 @@ export interface InvoiceRow {
   balance: number;
 }
 
+export interface InvoiceLineTax {
+  agency: string;
+  name: string;
+  ratePpm: number;
+  taxAmount: number;
+  claimableAmount: number;
+}
+
 export interface InvoiceLine {
   id?: number;
   description: string;
@@ -775,6 +802,8 @@ export interface InvoiceLine {
   /** Foreign-currency documents: in that currency (net and tax are in the books'). */
   fcNet?: number | null;
   fcTax?: number | null;
+  /** Multi-component tax breakdown (e.g. CA GST + PST/QST) when present. */
+  lineTaxes?: InvoiceLineTax[];
 }
 
 export interface InvoicePayment {
@@ -996,6 +1025,39 @@ export interface ScheduleCReport {
   totals: { grossIncome: number; totalExpenses: number; tentativeProfit: number; homeOffice: number; netProfit: number };
   /** Which tax year's line numbers it used, and whether this version has checked them. */
   rules: { id: string; name: string; checkedAgainst: string; checkedUntil: string; status: RuleStatus };
+}
+
+export interface InTdsReport {
+  from: string;
+  to: string;
+  total: number;
+  byClient: { contactId: number | null; contactName: string; gstin: string | null; count: number; tdsTotal: number; invoiceTotal: number }[];
+  entries: { id: number; date: string; amount: number; memo: string | null; invoiceId: number | null; invoiceNumber: string | null; invoiceSubtotal: number | null; invoiceTotal: number | null; contactId: number | null; contactName: string; gstin: string | null }[];
+}
+
+export interface In44adaReport {
+  year: number;
+  from: string;
+  to: string;
+  grossReceipts: number;
+  cashReceipts: number;
+  actualProfit: number;
+  presumptiveProfit: number;
+  limitStandard: number;
+  limitDigital: number;
+  eligibleStandard: boolean;
+  eligibleDigital: boolean;
+  advanceTaxDates: { label: string; due: string; pct: number }[];
+}
+
+export interface T4aReport {
+  year: number;
+  from: string;
+  to: string;
+  threshold: number;
+  payees: { id: number; name: string; legalName: string | null; tin: string | null; address: string | null; email: string | null; gross: number; tax: number; net: number; payments: number; overThreshold: boolean; missing: string[] }[];
+  suggested: { id: number; name: string; gross: number; payments: number }[];
+  totals: { gross: number; tax: number; net: number };
 }
 
 export interface TaxReturn {
@@ -1470,6 +1532,10 @@ export const api = {
   getPref: <T>(key: string) => call<T | null>('prefs.get', { key }),
   setPref: (key: string, value: unknown) => call<true>('prefs.set', { key, value }),
   listTaxReturns: () => call<TaxReturn[]>('taxReturns.list'),
+  gstr1Report: (p: { from: string; to: string }) => call<Gstr1Result>('reports.gstr1', p),
+  inTdsReport: (p: { from: string; to: string }) => call<InTdsReport>('reports.inTds', p),
+  in44adaReport: (p: { year: number }) => call<In44adaReport>('reports.in44ada', p),
+  t4aReport: (p: { year: number }) => call<T4aReport>('reports.t4a', p),
   saveTaxReturn: (p: { periodStart: string; periodEnd: string; basis: Basis; inputs: ReturnInputs; adjustments?: Adjustment[]; lodge?: boolean; acknowledged?: boolean }) =>
     call<Books>('taxReturns.save', p),
   reopenTaxReturn: (id: number) => call<Books>('taxReturns.reopen', { id }),

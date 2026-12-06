@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { VAT_QUARTERS } from '../shared/uk';
+import { caProvTax } from '../shared/canada';
 import { computed, ref, watch } from 'vue';
 import {
   Button,
@@ -33,12 +34,14 @@ import SalesTaxRates from '../components/SalesTaxRates.vue';
 
 type Form = Omit<
   Books,
-  'path' | 'internal' | 'country' | 'currency' | 'taxRatePpm' | 'lockDate' | 'invoiceNext' | 'paymentTermsDays' | 'billNext' | 'quoteNext' | 'creditNext'
+  'path' | 'internal' | 'country' | 'currency' | 'taxRatePpm' | 'caQuickRatePpm' | 'lockDate' | 'invoiceNext' | 'paymentTermsDays' | 'billNext' | 'quoteNext' | 'creditNext'
 > & {
   invoiceNext: string;
   paymentTermsDays: string;
   /** Percent, as typed; only where the rate is the person's to set (US). */
   taxRate: string;
+  /** Canada Quick Method remittance rate %, as typed. */
+  caQuickRate: string;
 };
 
 const books = computed(() => session.books!);
@@ -80,6 +83,11 @@ function fromBooks(c: Books): Form {
     taxName: c.taxName,
     taxClaimable: c.taxClaimable,
     resetNumberingYearly: c.resetNumberingYearly,
+    provTaxEnabled: c.provTaxEnabled,
+    provTaxId: c.provTaxId,
+    caQuickMethod: c.caQuickMethod,
+    caQuickRate: ratePercent(c.caQuickRatePpm),
+    documentLocale: c.documentLocale,
   };
 }
 
@@ -134,6 +142,22 @@ const nextInvoicePreview = computed(() =>
   formatDocNumber(form.value.invoicePrefix, Math.max(1, Number(form.value.invoiceNext) || 1), today(), form.value.fiscalYearStart),
 );
 const prefixHasYear = computed(() => hasYearToken(form.value.invoicePrefix));
+const caProv = computed(() => (books.value.country === 'CA' ? caProvTax(form.value.homeState) : null));
+const DOCUMENT_LOCALE_OPTIONS = [
+  { label: 'Country default', value: '' },
+  { label: 'English (Australia) — 1,234.56', value: 'en-AU' },
+  { label: 'English (Canada) — 1,234.56', value: 'en-CA' },
+  { label: 'French (Canada) — 1 234,56', value: 'fr-CA' },
+  { label: 'English (UK) — 1,234.56', value: 'en-GB' },
+  { label: 'English (Ireland) — 1,234.56', value: 'en-IE' },
+  { label: 'English (India) — 1,23,456.00', value: 'en-IN' },
+  { label: 'English (New Zealand) — 1,234.56', value: 'en-NZ' },
+  { label: 'English (Singapore) — 1,234.56', value: 'en-SG' },
+  { label: 'English (US) — 1,234.56', value: 'en-US' },
+  { label: 'English (South Africa) — 1 234,56', value: 'en-ZA' },
+  { label: 'German (Germany) — 1.234,56', value: 'de-DE' },
+  { label: 'French (France) — 1 234,56', value: 'fr-FR' },
+];
 const taxIdProblem = computed(() => profile.value.taxId.check(form.value.taxId));
 
 async function chooseLogo() {
@@ -157,10 +181,12 @@ async function save() {
   if (nameError.value || rateError.value) return;
   saving.value = true;
   try {
-    const { taxRate: _, ...rest } = form.value;
+    const { taxRate: _, caQuickRate, ...rest } = form.value;
+    const quickPpm = parseRate(caQuickRate);
     session.books = await api.updateSettings({
       ...rest,
       ...(profile.value.tax?.rateEditable && ppm !== null ? { taxRatePpm: ppm } : {}),
+      ...(books.value.country === 'CA' && quickPpm !== null ? { caQuickRatePpm: quickPpm } : {}),
       invoiceNext: Number(form.value.invoiceNext),
       paymentTermsDays: Number(form.value.paymentTermsDays),
     });
@@ -274,6 +300,12 @@ async function setLock(date: string | null) {
               label="Paper size"
               :options="paperSizeOptions"
               help-text="For invoices, statements, reports and tax forms you print or save as PDF."
+            />
+            <Select
+              v-model="form.documentLocale"
+              label="Document number &amp; date locale"
+              :options="DOCUMENT_LOCALE_OPTIONS"
+              help-text="Controls how numbers and dates are formatted on printed invoices and PDFs, independent of your computer's OS locale."
             />
             <FormLayoutGroup>
               <Select v-model="fyMonth" label="Financial year starts" :options="monthOptions" />
@@ -422,6 +454,35 @@ async function setLock(date: string | null) {
                 help-text="HMRC sets these. They're on your VAT registration certificate and in your VAT online account."
               />
               <ToggleSwitch v-model="form.pricesIncludeTax" :label="`Invoice prices include ${profile.tax.short} by default`" />
+              <template v-if="caProv">
+                <ToggleSwitch
+                  v-model="form.provTaxEnabled"
+                  :label="`Track ${caProv.name} (${caProv.ratePpm / 10_000}%) alongside GST`"
+                  :help-text="caProv.claimable ? `Charges ${caProv.name} on sales in ${caProv.province} and claims ${caProv.name} input tax refunds on purchases (${caProv.agency}).` : `Charges ${caProv.name} on sales in ${caProv.province} and tracks it in a separate ${caProv.name} liability account (${caProv.agency}). ${caProv.name} paid on purchases stays in expense cost.`"
+                />
+                <TextField
+                  v-if="form.provTaxEnabled"
+                  v-model="form.provTaxId"
+                  :label="`${caProv.name} registration number`"
+                  :placeholder="caProv.name === 'QST' ? '1234567890 TQ 0001' : 'PST-1234-5678'"
+                  help-text="Optional provincial tax account number."
+                />
+              </template>
+              <template v-if="books.country === 'CA'">
+                <ToggleSwitch
+                  v-model="form.caQuickMethod"
+                  label="Use the CRA Quick Method of accounting"
+                  help-text="Remits a flat percentage of GST/HST-included sales instead of claiming most input tax credits, with the 1% credit on the first $30,000."
+                />
+                <TextField
+                  v-if="form.caQuickMethod"
+                  v-model="form.caQuickRate"
+                  label="Quick Method remittance rate"
+                  suffix="%"
+                  inputmode="decimal"
+                  help-text="e.g. 8.8% for services in Ontario, 3.6% in 5% GST provinces (check CRA guide RC4058)."
+                />
+              </template>
             </template>
           </FormLayout>
         </CardSection>

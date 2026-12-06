@@ -11,6 +11,8 @@ import { incomeYearOf } from './incomeYear';
 import { mileageRate, usTaxYear } from './usTaxYears';
 import { auTaxYear } from './auTaxYears';
 import { nzTaxYear, type NzFuel } from './nzTaxYears';
+import { ukTaxYear } from './ukTaxYears';
+import { caTaxYear } from './caTaxYears';
 
 type RuleStatus = 'checked' | 'unchecked' | 'before';
 
@@ -28,6 +30,8 @@ export function tripRate(country: Country | string, date: string, yearStart: str
   if (country === 'US') return mileageRate(date);
   const year = incomeYearOf(date, yearStart);
   if (country === 'NZ') return nzTaxYear(year).rules.kmRates[inputs.vehicleFuel ?? 'petrol'].tier1;
+  if (country === 'GB') return ukTaxYear(year).rules.mileageFirst;
+  if (country === 'CA') return caTaxYear(year).rules.kmFirst;
   return auTaxYear(year).rules.centsPerKm;
 }
 
@@ -72,6 +76,44 @@ export function carClaim(country: Country | string, year: number, trips: { date:
       tier1Tenths: tier1,
       tier2Tenths: tier2,
       rates: [{ label: 'Tier 1', tenthsOfCent: rate.tier1 }, { label: 'Tier 2', tenthsOfCent: rate.tier2 }],
+      status: y.status,
+      checked: y.rules.checked,
+    };
+  }
+  if (country === 'GB') {
+    const y = ukTaxYear(year);
+    const limit = y.rules.mileageThreshold * 10;
+    const tier1 = Math.min(total, limit);
+    const tier2 = Math.max(0, total - limit);
+    return {
+      deduction: Math.round((tier1 * y.rules.mileageFirst + tier2 * y.rules.mileageAfter) / 100),
+      claimedTenths: total,
+      capped: false,
+      tier1Tenths: tier1,
+      tier2Tenths: tier2,
+      rates: [
+        { label: `First ${y.rules.mileageThreshold.toLocaleString('en')} miles`, tenthsOfCent: y.rules.mileageFirst },
+        { label: `Over ${y.rules.mileageThreshold.toLocaleString('en')} miles`, tenthsOfCent: y.rules.mileageAfter },
+      ],
+      status: y.status,
+      checked: y.rules.checked,
+    };
+  }
+  if (country === 'CA') {
+    const y = caTaxYear(year);
+    const limit = y.rules.kmThreshold * 10;
+    const tier1 = Math.min(total, limit);
+    const tier2 = Math.max(0, total - limit);
+    return {
+      deduction: Math.round((tier1 * y.rules.kmFirst + tier2 * y.rules.kmAfter) / 100),
+      claimedTenths: total,
+      capped: false,
+      tier1Tenths: tier1,
+      tier2Tenths: tier2,
+      rates: [
+        { label: `First ${y.rules.kmThreshold.toLocaleString('en')} km`, tenthsOfCent: y.rules.kmFirst },
+        { label: `Over ${y.rules.kmThreshold.toLocaleString('en')} km`, tenthsOfCent: y.rules.kmAfter },
+      ],
       status: y.status,
       checked: y.rules.checked,
     };

@@ -8,7 +8,8 @@ import { yearInputs } from './taxYear';
 import { auTaxYear } from '../src/shared/auTaxYears';
 import { nzTaxYear } from '../src/shared/nzTaxYears';
 import { usTaxYear } from '../src/shared/usTaxYears';
-import { nzGstAnchor, taxReturnDue, tparDue } from '../src/shared/dueDates';
+import { inGstr1Due, nzGstAnchor, taxReturnDue, tparDue } from '../src/shared/dueDates';
+import { t4aDue } from '../src/shared/caTaxYears';
 import { incomeYearOf, incomeYearRange } from '../src/shared/incomeYear';
 import { RETURN_FORMS, isReturnKind } from '../src/shared/taxReturns';
 
@@ -148,10 +149,21 @@ export function allDeadlines(
       if (due && within(due)) {
         out.push({
           key: `return-${from}`,
-          title: `${form.short} for ${spanLabel(from, to)}`,
+          title: s.country === 'IN' ? `GSTR-3B for ${spanLabel(from, to)}` : `${form.short} for ${spanLabel(from, to)}`,
           due,
           route: '/reports/tax-return',
         });
+      }
+      if (s.country === 'IN') {
+        const g1Due = inGstr1Due(from, to);
+        if (within(g1Due)) {
+          out.push({
+            key: `gstr1-${from}`,
+            title: `GSTR-1 for ${spanLabel(from, to)}`,
+            due: g1Due,
+            route: '/reports/tax-return',
+          });
+        }
       }
     }
   }
@@ -207,6 +219,100 @@ export function allDeadlines(
     const necDue = usTaxYear(lastYear).rules.nec1099Due;
     if (within(necDue) && one(db, 'SELECT id FROM contacts WHERE is_1099 = 1')) {
       out.push({ key: `1099-${lastYear}`, title: `1099-NEC forms for ${lastYear}`, due: necDue, route: '/reports/1099-nec' });
+    }
+  }
+
+  // 5. United Kingdom: Self Assessment return & Payments on Account (31 January and 31 July).
+  if (s.country === 'GB') {
+    const calYear = Number(p.today.slice(0, 4));
+    for (const y of [calYear, calYear + 1]) {
+      const jan31 = `${y}-01-31`;
+      if (within(jan31)) {
+        out.push({ key: `uk-sa-jan-${y}`, title: `Self Assessment return & 1st Payment on Account (${y - 2}-${String(y - 1).slice(-2)})`, due: jan31, route: '/reports/income-tax-return' });
+      }
+      const jul31 = `${y}-07-31`;
+      if (within(jul31)) {
+        out.push({ key: `uk-sa-jul-${y}`, title: `Self Assessment 2nd Payment on Account`, due: jul31, route: '/reports/income-tax-return' });
+      }
+    }
+  }
+
+  // 6. India: annual LUT renewal before 1 April, and Advance Tax instalments.
+  if (s.country === 'IN') {
+    const calYear = Number(p.today.slice(0, 4));
+    if (s.lutNumber) {
+      for (const y of [calYear, calYear + 1]) {
+        const lutDue = `${y}-03-31`;
+        if (within(lutDue)) {
+          out.push({ key: `in-lut-${y}`, title: `Renew Letter of Undertaking (LUT) for FY ${y}-${String(y + 1).slice(-2)}`, due: lutDue, route: '/settings' });
+        }
+      }
+    }
+    for (const y of [calYear, calYear + 1]) {
+      for (const [label, md] of [['Q1 (15%)', '06-15'], ['Q2 (45%)', '09-15'], ['Q3 (75%)', '12-15'], ['Q4 / 44ADA (100%)', '03-15']] as const) {
+        const due = `${y}-${md}`;
+        if (within(due)) {
+          out.push({ key: `in-adv-${due}`, title: `Advance tax ${label}`, due, route: '/reports/india-tax' });
+        }
+      }
+    }
+  }
+
+  // 7. Canada: T4A slips (last day of February), T1 payment (30 April), and T1 sole-proprietor filing (15 June).
+  if (s.country === 'CA') {
+    const calYear = Number(p.today.slice(0, 4));
+    const lastYear = calYear - 1;
+    const t4aDate = t4aDue(lastYear);
+    if (within(t4aDate) && one(db, 'SELECT id FROM contacts WHERE is_1099 = 1')) {
+      out.push({ key: `ca-t4a-${lastYear}`, title: `T4A slips for ${lastYear} (Box 048)`, due: t4aDate, route: '/reports/t4a' });
+    }
+    for (const y of [calYear, calYear + 1]) {
+      const apr30 = `${y}-04-30`;
+      if (within(apr30)) {
+        out.push({ key: `ca-t1-pay-${y}`, title: `Income tax balance due (${y - 1})`, due: apr30, route: '/reports/income-tax-return' });
+      }
+      const jun15 = `${y}-06-15`;
+      if (within(jun15)) {
+        out.push({ key: `ca-t1-file-${y}`, title: `T1 / T2125 sole-proprietor return (${y - 1})`, due: jun15, route: '/reports/income-tax-return' });
+      }
+    }
+  }
+
+  // 8. Singapore: IRAS Form B income tax e-Filing (18 April).
+  if (s.country === 'SG') {
+    const calYear = Number(p.today.slice(0, 4));
+    for (const y of [calYear, calYear + 1]) {
+      const due = `${y}-04-18`;
+      if (within(due)) {
+        out.push({ key: `sg-formb-${y}`, title: `IRAS Form B income tax return (YA ${y})`, due, route: '/reports/year-end' });
+      }
+    }
+  }
+
+  // 9. Ireland: Revenue Form 11 Income Tax return & preliminary tax (31 October).
+  if (s.country === 'IE') {
+    const calYear = Number(p.today.slice(0, 4));
+    for (const y of [calYear, calYear + 1]) {
+      const due = `${y}-10-31`;
+      if (within(due)) {
+        out.push({ key: `ie-form11-${y}`, title: `Revenue Form 11 & preliminary tax (${y - 1})`, due, route: '/reports/year-end' });
+      }
+    }
+  }
+
+  // 10. South Africa: SARS IRP6 provisional tax (31 August and last day of February).
+  if (s.country === 'ZA') {
+    const calYear = Number(p.today.slice(0, 4));
+    for (const y of [calYear, calYear + 1]) {
+      const aug31 = `${y}-08-31`;
+      if (within(aug31)) {
+        out.push({ key: `za-irp6-1-${y}`, title: `SARS IRP6 provisional tax (1st period, ${y + 1} tax year)`, due: aug31, route: '/reports/year-end' });
+      }
+      const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+      const febEnd = `${y}-02-${leap ? '29' : '28'}`;
+      if (within(febEnd)) {
+        out.push({ key: `za-irp6-2-${y}`, title: `SARS IRP6 provisional tax (2nd period, ${y} tax year)`, due: febEnd, route: '/reports/year-end' });
+      }
     }
   }
 

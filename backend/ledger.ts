@@ -18,7 +18,8 @@
 //   manual journal    whatever its lines say (journals.ts)
 import { all, getBooks } from './db';
 import { SYSTEM_ACCOUNTS, journalLinesTo } from './journals';
-import { booksProfile } from './settings';
+import { booksProfile, getSettings } from './settings';
+import { caProvTax } from '../src/shared/canada';
 import { INDIRECT_TAX_KEY } from '../src/shared/tax';
 
 export type LedgerType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
@@ -43,13 +44,18 @@ const AR: LedgerAccount = { key: 'ar', name: 'Accounts receivable', type: 'asset
 const AP: LedgerAccount = { key: 'ap', name: 'Accounts payable', type: 'liability', group: 'Money you owe' };
 /** GST, or US sales tax collected: named for the books' country. */
 const taxAccount = (): LedgerAccount => ({ key: 'gst', name: booksProfile().tax?.account ?? 'GST', type: 'liability', group: 'Tax' });
+const provTaxAccount = (): LedgerAccount => {
+  const prov = caProvTax(getSettings().homeState);
+  return { key: 'tax:provincial', name: prov?.name ?? 'Provincial tax', type: 'liability', group: 'Tax' };
+};
 const OPENING: LedgerAccount = { key: 'opening', name: 'Opening balance equity', type: 'equity', group: 'Equity' };
 
 function chart() {
   const { db } = getBooks();
   const accounts = new Map<string, LedgerAccount>();
   const GST = taxAccount();
-  for (const a of [AR, AP, GST, OPENING]) accounts.set(a.key, a);
+  const PROV = provTaxAccount();
+  for (const a of [AR, AP, GST, PROV, OPENING]) accounts.set(a.key, a);
   // Only manual journals post to these; they show once they have a balance.
   for (const key of ['accruals', 'prepayments', 'accumdep'] as const) accounts.set(key, { key, ...SYSTEM_ACCOUNTS[key] });
   const money = all<any>(db, 'SELECT id, name, kind, holds, opening_balance, opening_date FROM accounts');
@@ -66,6 +72,7 @@ function chart() {
   for (const c of cats) {
     let acct: LedgerAccount;
     if (c.class === 'pnl') acct = { key: `cat:${c.id}`, name: c.name, type: c.kind, group: c.kind === 'income' ? 'Income' : 'Expenses' };
+    else if (c.class === 'tax' && (c.reportLine === 'provincial-tax-settlement' || /\b(pst|qst|rst)\b/i.test(c.name))) acct = PROV;
     else if (c.class === 'tax' && (c.reportLine === INDIRECT_TAX_KEY || /gst|bas|vat|sales tax/i.test(c.name))) acct = GST;
     else if (c.class === 'tax') acct = { key: `cat:${c.id}`, name: c.name, type: 'asset', group: 'Tax paid in advance' };
     else if (c.class === 'loan') acct = { key: 'loans', name: 'Loans', type: 'liability', group: 'Loans' };
@@ -107,6 +114,15 @@ export function journal(p: { from?: string; to: string }) {
      WHERE e.date <= ? ORDER BY s.entry_id, s.sort, s.id`, p.to)) {
     (splits.get(l.entry_id) ?? splits.set(l.entry_id, []).get(l.entry_id)!).push(l);
   }
+  // Multi-component provincial tax amounts stored on entries (empty for single-tax countries).
+  const entryProv = new Map<number, number>();
+  for (const t of all<{ entry_id: number; amt: number }>(db,
+    `SELECT t.entry_id, SUM(t.claimable_amount) AS amt
+     FROM entry_line_taxes t JOIN entries e ON e.id = t.entry_id
+     WHERE t.agency = 'provincial' AND e.date <= ?
+     GROUP BY t.entry_id`, p.to)) {
+    entryProv.set(t.entry_id, t.amt);
+  }
   for (const e of entries) {
     const ref = e.number ?? `T${e.id}`;
     const memo = [e.contact, e.memo].filter(Boolean).join(': ') || (e.kind === 'transfer' ? 'Transfer' : '');
@@ -128,7 +144,9 @@ export function journal(p: { from?: string; to: string }) {
         const m = l.memo ? [memo, l.memo].filter(Boolean).join(' · ') : memo;
         push(e.date, ref, m, cat(l.category_id), sign * (l.amount - l.tax_amount));
       }
-      push(e.date, ref, memo, 'gst', sign * e.tax);
+      const provAmt = entryProv.get(e.id) ?? 0;
+      push(e.date, ref, memo, 'gst', sign * (e.tax - provAmt));
+      if (provAmt) push(e.date, ref, memo, 'tax:provincial', sign * provAmt);
       if (e.kind === 'expense') push(e.date, ref, memo, bank, -e.amount);
     }
   }
@@ -139,8 +157,16 @@ export function journal(p: { from?: string; to: string }) {
      WHERE i.status = 'sent' AND i.doc_type IN ('invoice', 'bill', 'credit') AND i.issue_date <= ?
      ORDER BY i.issue_date, i.id`, p.to);
   const docLines = all<any>(db,
-    `SELECT l.invoice_id, l.category_id, l.net, l.tax FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+    `SELECT l.id, l.invoice_id, l.category_id, l.net, l.tax FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
      WHERE i.status = 'sent' AND i.doc_type IN ('invoice', 'bill', 'credit') ORDER BY l.sort, l.id`);
+  const docLineProv = new Map<number, number>();
+  for (const t of all<{ line_id: number; amt: number }>(db,
+    `SELECT t.line_id, SUM(t.claimable_amount) AS amt
+     FROM doc_line_taxes t JOIN invoice_lines l ON l.id = t.line_id JOIN invoices i ON i.id = l.invoice_id
+     WHERE t.agency = 'provincial' AND i.status = 'sent' AND i.doc_type IN ('invoice', 'bill', 'credit') AND i.issue_date <= ?
+     GROUP BY t.line_id`, p.to)) {
+    docLineProv.set(t.line_id, t.amt);
+  }
   const byDoc = new Map<number, any[]>();
   for (const l of docLines) (byDoc.get(l.invoice_id) ?? byDoc.set(l.invoice_id, []).get(l.invoice_id)!).push(l);
   for (const d of docs) {
@@ -149,8 +175,10 @@ export function journal(p: { from?: string; to: string }) {
     const control = d.docType === 'bill' ? 'ap' : 'ar';
     push(d.date, d.number, d.contact, control, -sign * d.total);
     for (const l of byDoc.get(d.id) ?? []) {
+      const provAmt = docLineProv.get(l.id) ?? 0;
       push(d.date, d.number, d.contact, cat(l.category_id), sign * l.net);
-      push(d.date, d.number, d.contact, 'gst', sign * l.tax);
+      push(d.date, d.number, d.contact, 'gst', sign * (l.tax - provAmt));
+      if (provAmt) push(d.date, d.number, d.contact, 'tax:provincial', sign * provAmt);
     }
   }
 

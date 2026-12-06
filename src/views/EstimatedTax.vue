@@ -28,7 +28,8 @@ const report = ref<EstimatedTaxReport | null>(null);
 const loading = ref(false);
 const sheet = ref<HTMLElement | null>(null);
 
-const typed = ref({ incomeTaxPct: '', priorYearTax: '', wages: '' });
+const typed = ref({ incomeTaxPct: '', stateTaxPct: '', priorYearTax: '', wages: '' });
+const qbiDeduction = ref(false);
 const highIncome = ref(false);
 
 async function load() {
@@ -37,9 +38,11 @@ async function load() {
     const r = (report.value = await api.estimatedTaxReport({ year: year.value, today: today(), project: project.value }));
     typed.value = {
       incomeTaxPct: String(r.incomeTaxPct),
+      stateTaxPct: r.stateTaxPct ? String(r.stateTaxPct) : '',
       priorYearTax: r.inputs.priorYearTax != null ? toInput(r.inputs.priorYearTax, books.value.currency) : '',
       wages: r.inputs.wages != null ? toInput(r.inputs.wages, books.value.currency) : '',
     };
+    qbiDeduction.value = !!r.inputs.qbiDeduction;
     highIncome.value = !!r.inputs.priorYearHighIncome;
   } finally {
     loading.value = false;
@@ -52,15 +55,20 @@ async function saveInputs() {
   const r = report.value;
   if (!r) return;
   const pct = typed.value.incomeTaxPct.trim() === '' ? null : Number(typed.value.incomeTaxPct);
+  const statePct = typed.value.stateTaxPct.trim() === '' ? null : Number(typed.value.stateTaxPct);
   const prior = typed.value.priorYearTax.trim() ? parseMoney(typed.value.priorYearTax, books.value.currency) : null;
   const wages = typed.value.wages.trim() ? parseMoney(typed.value.wages, books.value.currency) : null;
-  const same = (pct ?? 12) === r.incomeTaxPct && (prior ?? null) === (r.inputs.priorYearTax ?? null)
+  const same = (pct ?? 12) === r.incomeTaxPct && (statePct ?? 0) === r.stateTaxPct
+    && qbiDeduction.value === !!r.inputs.qbiDeduction
+    && (prior ?? null) === (r.inputs.priorYearTax ?? null)
     && (wages ?? null) === (r.inputs.wages ?? null) && highIncome.value === !!r.inputs.priorYearHighIncome;
   if (same) return;
   try {
     await api.setYearInputs({
       year: year.value,
       incomeTaxPct: pct as number,
+      stateTaxPct: statePct as number,
+      qbiDeduction: qbiDeduction.value,
       priorYearTax: prior as number,
       wages: wages as number,
       priorYearHighIncome: highIncome.value,
@@ -137,10 +145,19 @@ async function recordPayment() {
               </tr>
               <tr>
                 <td>
-                  Income tax at {{ report.incomeTaxPct }}%
-                  <div class="subdued Small">On profit less half the self-employment tax ({{ money(report.selfEmployment.halfDeduction) }})</div>
+                  Federal income tax at {{ report.incomeTaxPct }}%
+                  <div class="subdued Small">
+                    On profit less half the self-employment tax ({{ money(report.selfEmployment.halfDeduction) }}){{ report.qbi ? ` and 20% QBI deduction (${money(report.qbi)})` : '' }}
+                  </div>
                 </td>
                 <td class="num">{{ money(report.incomeTax) }}</td>
+              </tr>
+              <tr v-if="report.stateTaxPct > 0">
+                <td>
+                  State income tax at {{ report.stateTaxPct }}%
+                  <div class="subdued Small">On profit less half the self-employment tax</div>
+                </td>
+                <td class="num">{{ money(report.stateTax) }}</td>
               </tr>
               <tr class="Report__total"><td>Estimated tax for the year</td><td class="num">{{ money(report.projectedTax) }}</td></tr>
               <tr v-if="report.safeHarbor !== null">
@@ -186,10 +203,26 @@ async function recordPayment() {
           <div class="Inputs">
             <TextField
               v-model="typed.incomeTaxPct"
-              label="Income tax rate"
+              label="Federal income tax rate"
               suffix="%"
               inputmode="decimal"
-              help-text="Federal plus state, as a share of profit. 10–25% is common."
+              help-text="Your expected effective federal rate. 10–24% is common."
+              @blur="saveInputs"
+              @keydown.enter="saveInputs"
+            />
+            <ToggleSwitch
+              v-model="qbiDeduction"
+              label="Apply 20% QBI deduction (Section 199A)"
+              help-text="Deducts 20% of qualified business income before federal income tax."
+              @update:model-value="saveInputs"
+            />
+            <TextField
+              v-model="typed.stateTaxPct"
+              label="State income tax rate (optional)"
+              suffix="%"
+              inputmode="decimal"
+              placeholder="0"
+              help-text="Leave blank if your state has no income tax, or enter your state's rate to include it in your quarterly set-aside."
               @blur="saveInputs"
               @keydown.enter="saveInputs"
             />

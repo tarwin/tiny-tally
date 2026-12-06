@@ -1,9 +1,8 @@
 <script setup lang="ts">
-// The business income summary for an Australian or New Zealand income tax
-// return: item P8 of the business and professional items schedule, or the
-// IR10 financial statements summary. Each category's total under the label
-// or box it maps to (set on the category), with stock on hand, the car from
-// the trip log, and working from home typed in here.
+// The business income summary for an AU (P8), NZ (IR10), UK (SA103), or
+// Canada (T2125) income tax return. Each category's total under the label,
+// box, or line it maps to (set on the category), with stock on hand, vehicle
+// claim from the trip log, and home office / working from home typed in here.
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Banner, Button, Card, CardSection, Page, SegmentedControl, Select, TextField } from '@octans/ui';
@@ -17,10 +16,12 @@ import { session } from '../lib/session';
 import { incomeYearLabel, incomeYearOf, incomeYearRange } from '../shared/incomeYear';
 import { auTaxYear } from '../shared/auTaxYears';
 import { nzTaxYear } from '../shared/nzTaxYears';
+import { ukIncomeTaxEstimate } from '../shared/ukTaxYears';
 
 const router = useRouter();
 const books = computed(() => session.books!);
-const au = computed(() => books.value.country === 'AU');
+const country = computed(() => books.value.country as 'AU' | 'NZ' | 'GB' | 'CA');
+const usesHours = computed(() => country.value === 'AU' || country.value === 'GB');
 const money = (v: number) => formatMoney(v, books.value.currency);
 const ys = computed(() => books.value.fiscalYearStart);
 
@@ -32,7 +33,15 @@ const basis = ref<Basis>(books.value.taxBasis);
 const report = ref<IncomeReturnReport | null>(null);
 const loading = ref(false);
 const sheet = ref<HTMLElement | null>(null);
-const title = computed(() => (au.value ? 'Business schedule' : 'IR10 summary'));
+const META = {
+  AU: { title: 'Business schedule', codeCol: 'Label', unmapped: 'a P8 label', openCode: 'K', closeCode: 'M', grossCode: '', expCode: '', netCode: 'C', carKey: 'au-motor-vehicle', carRate: 'cents per km', sourceLabel: 'the 2026 ATO instructions' },
+  NZ: { title: 'IR10 summary', codeCol: 'Box', unmapped: 'an IR10 box', openCode: '3', closeCode: '5', grossCode: '6', expCode: '25', netCode: '27', carKey: 'nz-vehicle', carRate: 'kilometre rate', sourceLabel: 'the March 2026 IR10 form' },
+  GB: { title: 'Self-employment (SA103)', codeCol: 'Box', unmapped: 'an SA103 box', openCode: '', closeCode: '', grossCode: '', expCode: '20', netCode: '21', carKey: 'uk-car-travel', carRate: 'HMRC mileage rate', sourceLabel: 'HMRC SA103S / SA103F notes' },
+  CA: { title: 'Business statement (T2125)', codeCol: 'Line', unmapped: 'a T2125 line', openCode: '8300', closeCode: '8500', grossCode: '8519', expCode: '9368', netCode: '9946', carKey: 'ca-vehicle', carRate: 'CRA per-km rate', sourceLabel: 'CRA Form T2125 guide (T4002)' },
+} as const;
+const meta = computed(() => META[country.value] ?? META.AU);
+const title = computed(() => meta.value.title);
+const ukEstimate = computed(() => (country.value === 'GB' && report.value ? ukIncomeTaxEstimate(report.value.totals.net, year.value) : null));
 
 async function load() {
   loading.value = true;
@@ -88,7 +97,7 @@ async function saveHome() {
   const n = (v: string) => (v.trim() ? Number(v.replace(/,/g, '')) : null);
   try {
     inputError.value = null;
-    await api.setYearInputs(au.value
+    await api.setYearInputs(usesHours.value
       ? { year: year.value, homeOfficeHours: n(typed.value.hours) }
       : {
           year: year.value,
@@ -106,7 +115,7 @@ function exportCsv() {
   const r = report.value;
   if (!r) return;
   void saveCsv(`${title.value} ${incomeYearLabel(year.value, ys.value)}`, [
-    [au.value ? 'Label' : 'Box', 'Description', 'Category', 'Amount'],
+    [meta.value.codeCol, 'Description', 'Category', 'Amount'],
     ...r.lines.flatMap((l) => [
       ...l.categories.map((c) => [l.code, l.label, c.name, csvMoney(c.total)]),
       ...l.notes.map((note) => [l.code, l.label, note, '']),
@@ -114,8 +123,8 @@ function exportCsv() {
     ]),
     ...(stockShown.value
       ? [
-          [au.value ? 'K' : '3', 'Opening stock', '', csvMoney(r.stock.opening)],
-          [au.value ? 'M' : '5', 'Closing stock', '', csvMoney(r.stock.closing)],
+          [meta.value.openCode, 'Opening stock', '', csvMoney(r.stock.opening)],
+          [meta.value.closeCode, 'Closing stock', '', csvMoney(r.stock.closing)],
           ['', 'Cost of sales', '', csvMoney(r.totals.costOfSales)],
         ]
       : []),
@@ -142,7 +151,7 @@ function exportCsv() {
       </div>
     </div>
 
-    <Banner v-if="report?.unmapped.length" status="warning" :title="`Some categories aren't on ${au ? 'a P8 label' : 'an IR10 box'}`" class="Gap">
+    <Banner v-if="report?.unmapped.length" status="warning" :title="`Some categories aren't on ${meta.unmapped}`" class="Gap">
       <p>
         {{ report.unmapped.map((u) => `${u.name} (${money(u.total)})`).join(', ') }}
         {{ report.unmapped.length === 1 ? 'is' : 'are' }} counted as other {{ report.unmapped.length === 1 && report.unmapped[0].kind === 'income' ? 'income' : 'income or expenses' }} below.
@@ -160,7 +169,7 @@ function exportCsv() {
           </div>
           <table v-if="report" class="Report">
             <thead>
-              <tr><th class="Line">{{ au ? 'Label' : 'Box' }}</th><th>Description</th><th class="num">Amount</th></tr>
+              <tr><th class="Line">{{ meta.codeCol }}</th><th>Description</th><th class="num">Amount</th></tr>
             </thead>
             <tbody>
               <tr class="Report__section"><td colspan="3">Income</td></tr>
@@ -175,7 +184,7 @@ function exportCsv() {
               <template v-if="stockShown">
                 <tr class="Report__section"><td colspan="3">Cost of sales</td></tr>
                 <tr>
-                  <td class="Line">{{ au ? 'K' : '3' }}</td>
+                  <td class="Line">{{ meta.openCode }}</td>
                   <td>Opening stock<div class="subdued Small">On hand {{ formatDay(report.stock.openingDate) }}</div></td>
                   <td class="num"><TextField inputmode="decimal" v-model="typed.opening" class="Input no-print" align="right" :prefix="books.currency" @blur="saveStock('opening')" @keydown.enter="saveStock('opening')" /><span class="print-only">{{ money(report.stock.opening) }}</span></td>
                 </tr>
@@ -185,12 +194,12 @@ function exportCsv() {
                   <td class="num">{{ money(l.total) }}</td>
                 </tr>
                 <tr>
-                  <td class="Line">{{ au ? 'M' : '5' }}</td>
+                  <td class="Line">{{ meta.closeCode }}</td>
                   <td>Closing stock<div class="subdued Small">On hand {{ formatDay(range.to) }}</div></td>
                   <td class="num"><TextField inputmode="decimal" v-model="typed.closing" class="Input no-print" align="right" :prefix="books.currency" @blur="saveStock('closing')" @keydown.enter="saveStock('closing')" /><span class="print-only">{{ money(report.stock.closing) }}</span></td>
                 </tr>
                 <tr class="Report__total"><td /><td>Cost of sales</td><td class="num">{{ money(report.totals.costOfSales) }}</td></tr>
-                <tr class="Report__total"><td>{{ au ? '' : '6' }}</td><td>Gross profit</td><td class="num">{{ money(report.totals.grossProfit) }}</td></tr>
+                <tr class="Report__total"><td>{{ meta.grossCode }}</td><td>Gross profit</td><td class="num">{{ money(report.totals.grossProfit) }}</td></tr>
               </template>
 
               <tr class="Report__section"><td colspan="3">Expenses</td></tr>
@@ -200,21 +209,27 @@ function exportCsv() {
                 <td>
                   {{ l.label }}
                   <div class="subdued Small">{{ [...l.categories.map((c) => c.name), ...l.notes].join(' · ') }}</div>
-                  <div v-if="l.key === (au ? 'au-motor-vehicle' : 'nz-vehicle') && report.car.notDeducted.length" class="subdued Small">
-                    Not claimed with the {{ au ? 'cents per km' : 'kilometre rate' }}: {{ report.car.notDeducted.map((c) => `${c.name} (${money(c.total)})`).join(', ') }}
+                  <div v-if="l.key === meta.carKey && report.car.notDeducted.length" class="subdued Small">
+                    Not claimed with the {{ meta.carRate }}: {{ report.car.notDeducted.map((c) => `${c.name} (${money(c.total)})`).join(', ') }}
                   </div>
                 </td>
                 <td class="num">{{ money(l.total) }}</td>
               </tr>
-              <tr class="Report__total"><td>{{ au ? '' : '25' }}</td><td>Total expenses</td><td class="num">{{ money(report.totals.expenses) }}</td></tr>
-              <tr class="Report__total grand"><td>{{ au ? 'C' : '27' }}</td><td>Net {{ report.totals.net < 0 ? 'loss' : 'profit' }}</td><td class="num">{{ money(report.totals.net) }}</td></tr>
+              <tr class="Report__total"><td>{{ meta.expCode }}</td><td>Total expenses</td><td class="num">{{ money(report.totals.expenses) }}</td></tr>
+              <tr class="Report__total grand"><td>{{ meta.netCode }}</td><td>Net {{ report.totals.net < 0 ? 'loss' : 'profit' }}</td><td class="num">{{ money(report.totals.net) }}</td></tr>
             </tbody>
           </table>
+          <div v-if="ukEstimate && report" class="Estimate">
+            <strong>Rough UK tax estimate (England, Wales &amp; NI, sole income):</strong>
+            Income Tax {{ money(ukEstimate.incomeTax) }} + Class 4 NIC {{ money(ukEstimate.class4Nic) }} =
+            <strong>{{ money(ukEstimate.total) }}</strong>.
+            Check Scottish bands, other income, and Payments on Account before paying HMRC.
+          </div>
           <Button v-if="report && !stockShown" class="no-print AddPart" @click="showStock = true">Add stock (cost of sales)</Button>
 
           <div class="no-print Home">
-            <h3>{{ au ? 'Working from home' : 'Home office' }}</h3>
-            <template v-if="au">
+            <h3>{{ usesHours ? 'Working from home' : 'Home office' }}</h3>
+            <template v-if="country === 'AU'">
               <TextField
                 v-model="typed.hours"
                 label="Hours worked from home in the year"
@@ -224,28 +239,49 @@ function exportCsv() {
                 @keydown.enter="saveHome"
               />
             </template>
+            <template v-else-if="country === 'GB'">
+              <TextField
+                v-model="typed.hours"
+                label="Hours worked from home in the year"
+                inputmode="numeric"
+                help-text="HMRC simplified flat rate (BIM75005): £10/mo for 25–50 hrs/mo, £18/mo for 51–100 hrs/mo, £26/mo for 101+ hrs/mo. Added to Box 12 (premises)."
+                @blur="saveHome"
+                @keydown.enter="saveHome"
+              />
+            </template>
             <div v-else class="HomeFields">
               <TextField v-model="typed.officeArea" label="Office area" suffix="m²" @blur="saveHome" @keydown.enter="saveHome" />
               <TextField v-model="typed.homeArea" label="Whole home" suffix="m²" @blur="saveHome" @keydown.enter="saveHome" />
-              <TextField inputmode="decimal" v-model="typed.premises" label="Rates, rent or mortgage interest" :prefix="books.currency" help-text="For the year" @blur="saveHome" @keydown.enter="saveHome" />
-              <p class="subdued Small">
+              <TextField inputmode="decimal" v-model="typed.premises" :label="country === 'CA' ? 'Home utilities, rent, insurance or mortgage interest' : 'Rates, rent or mortgage interest'" :prefix="books.currency" help-text="For the year" @blur="saveHome" @keydown.enter="saveHome" />
+              <p v-if="country === 'NZ'" class="subdued Small">
                 Square metre method: the office's share of rates, rent and mortgage interest, plus {{ money(nzRules.homeOfficePerSqm) }} a m²
                 for utilities{{ nzRules.homeOfficeSet ? '' : " (IRD hasn't set this year's rate yet)" }}. Nothing else for the home can be claimed with it.
+              </p>
+              <p v-else class="subdued Small">
+                Business-use-of-home (T2125 line 9945): the office's share of eligible home costs (area divided by total home area). Cannot create or increase a business loss.
               </p>
             </div>
           </div>
 
           <p class="subdued Note">
-            <template v-if="au">
+            <template v-if="country === 'AU'">
               A summary for item P8 of the business and professional items schedule (non-primary production), or to give your
               tax agent. Most income is "other business income" (J). It doesn't work out depreciation beyond what's in your
               categories, or the small business pool. Interest on a business account usually goes on your personal return.
+            </template>
+            <template v-else-if="country === 'GB'">
+              A summary for HMRC Self Assessment SA103S / SA103F, or to give your accountant. Capital allowances posted from Assets
+              are included automatically. Self Assessment is due 31 January after the 5 April tax year end (second Payment on Account 31 July).
+            </template>
+            <template v-else-if="country === 'CA'">
+              A summary for CRA Form T2125 (Statement of Business or Professional Activities), or to give your accountant.
+              Capital Cost Allowance posted from Assets appears on line 9936. Meals &amp; entertainment are generally 50% deductible for income tax.
             </template>
             <template v-else>
               A summary for the IR10, which goes with your IR3, or to give your accountant. Income tax withheld by clients goes
               on the IR3 as a tax credit (see Income tax). It doesn't work out tax depreciation (Box 52) or the balance sheet.
             </template>
-            Checked against <a :href="report?.source" target="_blank">the {{ au ? '2026 instructions' : 'March 2026 form' }}</a>.
+            Checked against <a :href="report?.source" target="_blank">{{ meta.sourceLabel }}</a>.
           </p>
         </div>
       </CardSection>
@@ -320,6 +356,14 @@ function exportCsv() {
 .HomeFields > :nth-child(3),
 .HomeFields > p {
   grid-column: 1 / -1;
+}
+
+.Estimate {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--octans-surface-subdued, rgba(0, 0, 0, 0.03));
+  font-size: 13px;
 }
 
 .Note {

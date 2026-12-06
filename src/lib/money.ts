@@ -16,12 +16,13 @@ export const moneyDisplay = reactive({ screen: 'narrow' as CurrencyDisplay });
 
 const formatters = new Map<string, Intl.NumberFormat>();
 
-function formatter(currency: string, display: 'narrowSymbol' | 'code' = 'narrowSymbol') {
-  const key = `${currency}:${display}`;
+function formatter(currency: string, display: 'narrowSymbol' | 'code' = 'narrowSymbol', locale?: string) {
+  const effectiveLocale = locale || (currency === 'INR' ? 'en-IN' : undefined);
+  const key = `${currency}:${display}:${effectiveLocale ?? ''}`;
   let f = formatters.get(key);
   if (!f) {
-    // Rupees group in lakhs and crores, whatever the system's language.
-    f = new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : undefined, { style: 'currency', currency, currencyDisplay: display });
+    // Rupees group in lakhs and crores, whatever the system's language (unless an explicit locale overrides).
+    f = new Intl.NumberFormat(effectiveLocale, { style: 'currency', currency, currencyDisplay: display });
     formatters.set(key, f);
   }
   return f;
@@ -47,13 +48,13 @@ export function minorDigits(currency: string) {
   return formatter(currency).resolvedOptions().maximumFractionDigits ?? 2;
 }
 
-/** Amounts on screen follow the books' choice; documents pass their own. */
-export function formatMoney(minor: number, currency: string, display: CurrencyDisplay = moneyDisplay.screen) {
+/** Amounts on screen follow the books' choice; documents pass their own display and optional BCP-47 locale. */
+export function formatMoney(minor: number, currency: string, display: CurrencyDisplay = moneyDisplay.screen, locale?: string) {
   const value = minor / 10 ** minorDigits(currency);
-  if (display === 'code') return formatter(currency, 'code').format(value);
-  if (display === 'narrow') return formatter(currency).format(value);
+  if (display === 'code') return formatter(currency, 'code', locale).format(value);
+  if (display === 'narrow') return formatter(currency, 'narrowSymbol', locale).format(value);
   // The locale's layout (sign, grouping, symbol side) with the distinct symbol.
-  return formatter(currency)
+  return formatter(currency, 'narrowSymbol', locale)
     .formatToParts(value)
     .map((p) => (p.type === 'currency' ? distinctSymbol(currency) : p.value))
     .join('');

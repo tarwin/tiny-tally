@@ -17,12 +17,15 @@ export const DATE_FIELD_FORMATS: Record<DateFormat, string> = { dmy: 'DD/MM/YYYY
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** With no books open there's no choice to follow, so the device's language decides. */
-export function formatDay(iso: string, format = dateDisplay.format) {
+export function formatDay(iso: string, format = dateDisplay.format, locale?: string) {
   const [y, m, d] = iso.split('-').map(Number);
   if (format === 'ymd') return iso.slice(0, 10);
+  if (locale && !locale.toLowerCase().startsWith('en')) {
+    return new Date(y, m - 1, d).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+  }
   if (format === 'dmy') return `${d} ${MONTHS[m - 1]} ${y}`;
   if (format === 'mdy') return `${MONTHS[m - 1]} ${d}, ${y}`;
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return new Date(y, m - 1, d).toLocaleDateString(locale || undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 /** For tight table columns: the year is dropped when it's this year. */

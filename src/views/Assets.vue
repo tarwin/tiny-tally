@@ -31,16 +31,16 @@ import { csvMoney, saveCsv } from '../lib/csv';
 import { formatDay, today } from '../lib/dates';
 import { onBooksChanged } from '../lib/live';
 import { formatMoney, parseMoney, toInput } from '../lib/money';
-import { session } from '../lib/session';
+import { booksProfile, session } from '../lib/session';
 import { METHODS, NZ_INVESTMENT_BOOST_FROM } from '../shared/depreciation';
 import { incomeYearLabel, incomeYearOf } from '../shared/incomeYear';
 
 const router = useRouter();
 const books = computed(() => session.books!);
-const country = computed(() => books.value.country as 'AU' | 'NZ' | 'US');
+const country = computed(() => books.value.country as 'AU' | 'NZ' | 'US' | 'GB' | 'CA');
 const money = (v: number) => formatMoney(v, books.value.currency);
 const ys = computed(() => books.value.fiscalYearStart);
-const yearWord = computed(() => (country.value === 'US' ? 'Tax year' : 'Income year'));
+const yearWord = computed(() => (country.value === 'US' || country.value === 'GB' || country.value === 'CA' ? 'Tax year' : 'Income year'));
 const thisYear = incomeYearOf(today(), ys.value);
 // ?year= opens a particular income year (the screenshot tour shows last year's, posted).
 const year = ref(Number(useRoute().query.year) || thisYear);
@@ -48,10 +48,13 @@ const yearOptions = computed(() => [0, 1, 2, 3, 4].map((i) => ({ label: incomeYe
 const methods = computed(() => METHODS[country.value]);
 const methodLabel = (m: DepreciationMethod) => methods.value.find((x) => x.value === m)?.label ?? m;
 const registered = computed(() => books.value.taxEnabled && country.value !== 'US');
+const taxWord = computed(() => booksProfile().tax?.short ?? 'tax');
 const words = computed(() => ({
-  AU: { report: '/reports/income-tax-return', reportName: 'business schedule (P8, label M)', limitName: 'instant asset write-off' },
-  NZ: { report: '/reports/income-tax-return', reportName: 'IR10 (box 13)', limitName: 'low-value asset limit' },
-  US: { report: '/reports/schedule-c', reportName: 'Schedule C line 13 (Form 4562)', limitName: 'de minimis safe harbor' },
+  AU: { report: '/reports/income-tax-return', reportName: 'business schedule (P8, label M)', limitName: 'instant asset write-off', limitTile: 'Instant asset write-off' },
+  NZ: { report: '/reports/income-tax-return', reportName: 'IR10 (box 13)', limitName: 'low-value asset limit', limitTile: 'Low-value assets' },
+  US: { report: '/reports/schedule-c', reportName: 'Schedule C line 13 (Form 4562)', limitName: 'de minimis safe harbor', limitTile: 'De minimis safe harbor' },
+  GB: { report: '/reports/income-tax-return', reportName: 'SA103 (box 23)', limitName: 'small pools limit', limitTile: 'Small pools write-off' },
+  CA: { report: '/reports/income-tax-return', reportName: 'T2125 (line 9936)', limitName: 'Class 12 small tools limit', limitTile: 'Class 12 small tools' },
 }[country.value]));
 
 const data = ref<AssetRegister | null>(null);
@@ -309,9 +312,9 @@ function exportCsv() {
       </Card>
       <Card>
         <CardSection>
-          <div class="subdued Small">{{ country === 'US' ? 'De minimis safe harbor' : country === 'AU' ? 'Instant asset write-off' : 'Low-value assets' }}</div>
+          <div class="subdued Small">{{ words.limitTile }}</div>
           <div class="Big">Under {{ money(data?.limit ?? 0) }}</div>
-          <div class="subdued Small">{{ country === 'US' ? 'An item, expensed as supplies' : registered ? 'An asset, before GST' : 'An asset, including GST' }}</div>
+          <div class="subdued Small">{{ country === 'US' ? 'An item, expensed as supplies' : registered ? `An asset, before ${taxWord}` : `An asset, including ${taxWord}` }}</div>
         </CardSection>
       </Card>
     </div>
@@ -360,6 +363,16 @@ function exportCsv() {
         on ird.govt.nz), diminishing value or straight line. There's no depreciation in the year it's sold. Vehicles on
         kilometre rates aren't depreciated separately.
       </template>
+      <template v-else-if="country === 'GB'">
+        Most business equipment qualifies for 100% Annual Investment Allowance (AIA, up to £1,000,000 a year). Otherwise use
+        the Main Pool (18% writing down allowance) or Special Rate Pool (6%), with automatic write-off when a pool balance
+        is £1,000 or less. Cars on simplified mileage rates aren't claimed here.
+      </template>
+      <template v-else-if="country === 'CA'">
+        CRA Capital Cost Allowance (CCA) groups assets into classes: Class 12 (100% for tools under $500 and software),
+        Class 50 (55% computers), Class 10 (30% vehicles), and Class 8 (20% furniture and equipment). Most classes apply
+        the half-year rule in the year of purchase.
+      </template>
       <template v-else>
         Most small purchases can be expensed: section 179, bonus depreciation, or $2,500 an item under the de minimis safe
         harbor. Otherwise MACRS: 5-year for computers and vehicles, 7-year for furniture and most equipment. Not with the
@@ -381,7 +394,7 @@ function exportCsv() {
           <TextField v-model="form.name" label="What it is" placeholder="e.g. MacBook Pro, Ute, Office desk" required />
           <FormLayoutGroup>
             <DatePicker v-model="form.bought" type="date" model-format="YYYY-MM-DD" :label="country === 'US' ? 'Placed in service' : 'First used'" />
-            <TextField inputmode="decimal" v-model="form.cost" label="Cost" :prefix="books.currency" align="right" :help-text="registered ? 'Before GST' : undefined" />
+            <TextField inputmode="decimal" v-model="form.cost" label="Cost" :prefix="books.currency" align="right" :help-text="registered ? `Before ${taxWord}` : undefined" />
             <TextField v-model="form.businessPct" label="Business use" suffix="%" />
           </FormLayoutGroup>
           <Select v-model="form.method" label="Depreciation" :options="methodOptions" show-description />
@@ -420,11 +433,11 @@ function exportCsv() {
         <FormLayout>
           <FormLayoutGroup>
             <DatePicker v-model="sale.date" type="date" model-format="YYYY-MM-DD" label="When it went" />
-            <TextField inputmode="decimal" v-model="sale.amount" label="Money received" :prefix="books.currency" align="right" placeholder="0" :help-text="registered ? 'Including GST' : 'Nothing if it was scrapped'" />
+            <TextField inputmode="decimal" v-model="sale.amount" label="Money received" :prefix="books.currency" align="right" placeholder="0" :help-text="registered ? `Including ${taxWord}` : 'Nothing if it was scrapped'" />
           </FormLayoutGroup>
           <Select v-if="sale.amount" v-model="sale.accountId" label="Into" :options="accounts" />
           <p class="subdued Small">
-            The money is recorded as income in Asset Sales{{ registered ? ', with GST' : '' }}. Posting the year then works out the
+            The money is recorded as income in Asset Sales{{ registered ? `, with ${taxWord}` : '' }}. Posting the year then works out the
             gain or loss against the value left.
           </p>
         </FormLayout>

@@ -89,9 +89,9 @@ const sections = computed<NavigationSectionType[]>(() => [
       { id: 'categories', label: 'Categories', icon: 'mdi:shape-outline', url: '/categories' },
       { id: 'budget', label: 'Budget', icon: 'mdi:target', url: '/budget' },
       { id: 'recurring', label: 'Recurring', icon: 'mdi:repeat', url: '/recurring' },
-      // Trips and depreciation follow each country's income tax rules; India's, Canada's and the UK's aren't in yet.
+      // Trips and depreciation follow each country's income tax rules.
       ...(!hasIncomeRules(session.books?.country) ? [] : [
-        { id: 'mileage', label: session.books?.country === 'US' ? 'Mileage' : 'Car trips', icon: 'mdi:car-outline', url: '/mileage' },
+        { id: 'mileage', label: session.books?.country === 'US' || session.books?.country === 'GB' ? 'Mileage' : 'Car trips', icon: 'mdi:car-outline', url: '/mileage' },
         { id: 'assets', label: 'Assets', icon: 'mdi:laptop', url: '/assets' },
       ]),
       { id: 'journals', label: 'Journal entries', icon: 'mdi:book-edit-outline', url: '/journals' },

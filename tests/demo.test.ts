@@ -41,8 +41,9 @@ for (const c of ['AU', 'NZ', 'US', 'IN', 'CA', 'GB'] as const) {
       if (c === 'US') assert.equal(lodged.length, 0);
       else assert.equal(lodged.length, { AU: 4, GB: 4, IN: 12, CA: 1, NZ: 6 }[c]);
       if (c === 'NZ') assert.ok(taxWithheld(from, to).total > 0);
+      const hasEstimatedTax = c === 'AU' || c === 'NZ' || c === 'US';
       const instalments = one<{ n: number }>(db,
-        !hasIncomeRules(c)
+        !hasEstimatedTax
           ? "SELECT COUNT(*) AS n FROM entries e JOIN categories c ON c.id = e.category_id WHERE c.name = 'Income Tax Payment'"
           : "SELECT COUNT(*) AS n FROM entries e JOIN categories c ON c.id = e.category_id WHERE c.report_line = 'estimated-tax'")!.n;
       assert.ok(instalments >= 3);

@@ -20,15 +20,20 @@ import { deleteJournal, saveJournal } from './journals';
 import { getSettings } from './settings';
 import { auTaxYear } from '../src/shared/auTaxYears';
 import { nzTaxYear } from '../src/shared/nzTaxYears';
+import { ukTaxYear } from '../src/shared/ukTaxYears';
 import { depreciationYear, METHODS, type AssetIn, type Country, type Method } from '../src/shared/depreciation';
 import { incomeYearOf, incomeYearRange } from '../src/shared/incomeYear';
 
 /** US: the de minimis safe harbor, per item (no applicable financial statement). */
 const US_DE_MINIMIS = 250_000;
+/** Canada: Class 12 small tools threshold ($500). */
+const CA_SMALL_TOOL = 50_000;
 
 export function writeOffLimit(country: Country, year: number) {
   if (country === 'AU') return auTaxYear(year).rules.instantWriteOff;
   if (country === 'NZ') return nzTaxYear(year).rules.lowValueAsset;
+  if (country === 'GB') return ukTaxYear(year).rules.smallPoolLimit;
+  if (country === 'CA') return CA_SMALL_TOOL;
   return US_DE_MINIMIS;
 }
 
@@ -37,6 +42,8 @@ export function writeOffLimit(country: Country, year: number) {
 const LINES: Record<Country, { depreciation: string; gain: string | null }> = {
   AU: { depreciation: 'au-depreciation', gain: 'au-other-income' },
   NZ: { depreciation: 'nz-depreciation', gain: 'nz-other-income' },
+  GB: { depreciation: 'uk-depreciation', gain: 'uk-other-income' },
+  CA: { depreciation: 'ca-cca', gain: 'ca-other-income' },
   // A gain on business property goes on Form 4797, not Schedule C.
   US: { depreciation: 'depreciation', gain: 'form-4797' },
 };
@@ -62,7 +69,7 @@ export function assetsCategory() {
     const us = one<{ id: number }>(getBooks().db, "SELECT id FROM categories WHERE class = 'asset' AND kind = 'expense' ORDER BY is_archived, id LIMIT 1");
     if (us) return us.id;
   }
-  return category(c === 'US' ? 'Equipment & Assets' : 'Business Assets', 'expense', 'asset', c === 'AU' ? 'CAP' : c === 'NZ' ? 'GST' : 'NTR', null);
+  return category(c === 'US' ? 'Equipment & Assets' : 'Business Assets', 'expense', 'asset', c === 'AU' ? 'CAP' : c === 'US' ? 'NTR' : 'GST', null);
 }
 const depreciationCategory = () => category('Depreciation', 'expense', 'pnl', notTax(), LINES[country()].depreciation);
 const gainCategory = () => category('Gain on Assets Sold', 'income', 'pnl', notTax(), LINES[country()].gain);
@@ -217,7 +224,7 @@ function journalLines(rows: ReturnType<typeof depreciationYear>, assets: AssetRo
   const assetsCat = () => assetsCategory();
   for (const r of rows) {
     const a = byId.get(r.id)!;
-    const instant = a.method === 'writeoff' || a.method === 'expense';
+    const instant = a.method === 'writeoff' || a.method === 'expense' || a.method === 'aia';
     // Booked as an expense and written off at once: the expense is the deduction already.
     if (a.expensed && instant) continue;
     // Brought in with a value: its cost isn't in these books, only its depreciation from here.

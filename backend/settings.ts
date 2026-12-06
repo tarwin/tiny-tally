@@ -65,6 +65,16 @@ export interface BooksSettings {
   taxClaimable: boolean;
   /** Restart document numbering at 1 for each resolved year prefix (e.g. INV-{FY}-0001). */
   resetNumberingYearly: boolean;
+  /** Canada: track provincial sales tax (BC/SK PST, MB RST, QC QST) alongside federal GST. */
+  provTaxEnabled: boolean;
+  /** Canada: provincial tax registration number (PST / RST / QST account). */
+  provTaxId: string;
+  /** Canada: CRA Quick Method of accounting for GST/HST. */
+  caQuickMethod: boolean;
+  /** Canada: Quick Method remittance rate (ppm), e.g. 88000 for 8.8% in ON. */
+  caQuickRatePpm: number;
+  /** Locale override for printed/PDF documents (e.g. 'de-DE', 'en-AU'); '' uses country default. */
+  documentLocale: string;
 }
 
 type Field = { key: string; parse: (v: string | null) => any; write: (v: any) => string | null };
@@ -167,6 +177,11 @@ const FIELDS: Record<keyof BooksSettings, Field> = {
   taxName: { key: 'tax_name', ...str('Tax') },
   taxClaimable: { key: 'tax_claimable', ...bool(true) },
   resetNumberingYearly: { key: 'reset_numbering_yearly', ...bool(false) },
+  provTaxEnabled: { key: 'prov_tax_enabled', ...bool(false) },
+  provTaxId: { key: 'prov_tax_id', ...str() },
+  caQuickMethod: { key: 'ca_quick_method', ...bool(false) },
+  caQuickRatePpm: { key: 'ca_quick_rate_ppm', ...int(88_000, 0, 200_000) },
+  documentLocale: { key: 'document_locale', ...str() },
   basOnline: { key: 'bas_online', ...bool(false) },
   basLodgment: { key: 'bas_lodgment', ...oneOf(['standard', 'online', 'agent'], 'standard') },
   gstCycle: { key: 'gst_cycle', ...oneOf(['odd', 'even'], 'odd') },

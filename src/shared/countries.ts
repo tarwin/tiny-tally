@@ -8,10 +8,13 @@ import { EXPORT_PLACE, gstHeads, gstRateText } from './india';
 import { AU_PROFILE } from './profiles/au';
 import { CA_PROFILE } from './profiles/ca';
 import { GB_PROFILE } from './profiles/gb';
+import { IE_PROFILE } from './profiles/ie';
 import { IN_PROFILE } from './profiles/in';
 import { NZ_PROFILE } from './profiles/nz';
 import { OTHER_PROFILE, genericTax } from './profiles/other';
+import { SG_PROFILE } from './profiles/sg';
 import { US_PROFILE } from './profiles/us';
+import { ZA_PROFILE } from './profiles/za';
 import type { Country, CountryProfile, PaperSize } from './countryTypes';
 
 export {
@@ -48,7 +51,29 @@ export const COUNTRIES: Record<Country, CountryProfile> = {
   CA: CA_PROFILE,
   GB: GB_PROFILE,
   US: US_PROFILE,
+  SG: SG_PROFILE,
+  IE: IE_PROFILE,
+  ZA: ZA_PROFILE,
   OTHER: OTHER_PROFILE,
+};
+
+const DEFAULT_LOCALES: Record<Country, string> = {
+  AU: 'en-AU',
+  NZ: 'en-NZ',
+  US: 'en-US',
+  GB: 'en-GB',
+  CA: 'en-CA',
+  IN: 'en-IN',
+  SG: 'en-SG',
+  IE: 'en-IE',
+  ZA: 'en-ZA',
+  OTHER: 'en-GB',
+};
+
+/** Default BCP-47 locale for a country's printed documents. */
+export const localeFor = (country: string): string => {
+  const p = countryProfile(country);
+  return p.locale ?? DEFAULT_LOCALES[p.code] ?? 'en-GB';
 };
 
 /** The paper a country's books start on: Letter in the US and Canada, A4 elsewhere. */
@@ -63,10 +88,13 @@ export type CountryStage = 'beta' | 'alpha' | 'custom';
 export const COUNTRY_STAGE: Record<Country, CountryStage> = {
   AU: 'beta',
   CA: 'alpha',
+  IE: 'alpha',
   IN: 'alpha',
   NZ: 'alpha',
+  SG: 'alpha',
   GB: 'alpha',
   US: 'alpha',
+  ZA: 'alpha',
   OTHER: 'custom',
 };
 export const STAGE_LABEL: Record<CountryStage, string> = { beta: 'Beta', alpha: 'Alpha', custom: 'Custom' };
@@ -77,7 +105,7 @@ export const STAGE_HELP: Record<CountryStage, string> = {
   custom: 'Custom: you set the currency, financial year and optional tax rate.',
 };
 
-const COUNTRY_ORDER: Country[] = ['AU', 'CA', 'IN', 'NZ', 'GB', 'US', 'OTHER'];
+const COUNTRY_ORDER: Country[] = ['AU', 'CA', 'IE', 'IN', 'NZ', 'SG', 'ZA', 'GB', 'US', 'OTHER'];
 
 export const COUNTRY_OPTIONS = COUNTRY_ORDER.map((c) => ({
   label: COUNTRIES[c].name,

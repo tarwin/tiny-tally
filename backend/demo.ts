@@ -44,7 +44,7 @@ import { incomeYearOf, incomeYearRange } from '../src/shared/incomeYear';
 import { taxFromInclusive } from '../src/shared/tax';
 import type { Country } from '../src/shared/countries';
 
-export type DemoCountry = Exclude<Country, 'OTHER'>;
+export type DemoCountry = Exclude<Country, 'OTHER' | 'SG' | 'IE' | 'ZA'>;
 
 export const DEMO_NAMES: Record<DemoCountry, string> = {
   AU: 'Harbour & Pine Studio (Demo)',
@@ -85,7 +85,7 @@ interface Spec {
   abroadWork: string;
   /** null: the country's income tax rules for these aren't in yet. */
   trip: { places: string[]; distance: [number, number]; vehicle: string } | null;
-  asset: { name: string; cost: number; method: 'pool' | 'dv' | 'macrs5'; lifeYears?: number; ratePct?: number } | null;
+  asset: { name: string; cost: number; method: 'pool' | 'dv' | 'macrs5' | 'uk-main' | 'cca50'; lifeYears?: number; ratePct?: number } | null;
   /** What the shared amounts are multiplied by, for a currency worth much less. */
   scale?: number;
   /** A customer's GST or tax details. */
@@ -252,8 +252,8 @@ const SPECS: Record<DemoCountry, Spec> = {
     },
     sideLine: { name: 'Harbour Trail Maps', email: 'maps@birchharbour.example', bank: 'Harbour Trail Maps · Transit 00000 · Institution 000 · Account 7654321' },
     abroadWork: 'Trail map illustration (zero-rated: advisory and professional service to a non-resident)',
-    trip: null,
-    asset: null,
+    trip: { places: ['Queen West', 'Lakeshore', 'Mississauga', 'Hamilton', 'Oakville'], distance: [80, 1200], vehicle: 'CR-V' },
+    asset: { name: 'MacBook Pro', cost: 349_900, method: 'cca50' },
   },
   GB: {
     fyMonth: 4,
@@ -281,8 +281,8 @@ const SPECS: Record<DemoCountry, Spec> = {
     },
     sideLine: { name: 'Wren Trail Maps', email: 'maps@thistlewren.example', bank: 'Wren Trail Maps · Sort code 00-00-00 · Account 87654321' },
     abroadWork: 'Trail map illustration (outside the scope of UK VAT)',
-    trip: null,
-    asset: null,
+    trip: { places: ['Clifton', 'Bath', 'Cardiff', 'Wells', 'Chepstow'], distance: [60, 750], vehicle: 'Golf' },
+    asset: { name: 'MacBook Pro', cost: 280_000, method: 'uk-main' },
   },
 };
 
@@ -338,7 +338,9 @@ export function seedDemo(today: string, country: DemoCountry = 'AU') {
   // ---- categories ------------------------------------------------------------
   const cat = (name: string) => one<{ id: number }>(db, 'SELECT id FROM categories WHERE name = ?', name)?.id ?? 0;
   const lineFor = (kind: 'income' | 'expense') =>
-    country === 'IN' || country === 'CA' || country === 'GB' ? null
+    country === 'IN' ? null
+    : country === 'CA' ? (kind === 'income' ? 'ca-sales' : 'ca-purchases')
+    : country === 'GB' ? (kind === 'income' ? 'uk-turnover' : 'uk-cogs')
     : country === 'AU' ? (kind === 'income' ? 'au-other-income' : 'au-purchases')
     : country === 'NZ' ? (kind === 'income' ? 'nz-sales' : 'nz-purchases')
     : (kind === 'income' ? 'gross-receipts' : 'supplies');

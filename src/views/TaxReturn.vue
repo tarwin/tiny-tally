@@ -35,6 +35,7 @@ import BasForm from '../components/BasForm.vue';
 import { booksProfile, session } from '../lib/session';
 import { INDIRECT_TAX_KEY, taxCodeLabel, type TaxCode } from '../shared/tax';
 import { taxReturnDue } from '../shared/dueDates';
+import { buildMtdVatBridgeCsv } from '../shared/mtdVat';
 import { incomeYearOf } from '../shared/incomeYear';
 import {
   ADJUSTMENT_MAP,
@@ -388,9 +389,41 @@ function openRow(r: TaxReturnDetailRow) {
   if (r.invoiceId) void router.push(`/invoices/${r.invoiceId}`);
 }
 
+/** India: GSTR-1 structured JSON for the GST Offline Tool. */
+async function exportGstr1Json() {
+  if (!period.value) return;
+  try {
+    const res = await api.gstr1Report({ from: period.value.from, to: period.value.to });
+    const path = await tiny.dialog.saveFile({
+      name: `GSTR1-${res.fp}.json`,
+      types: ['json'],
+    });
+    if (!path) return;
+    await api.writeText(path, JSON.stringify(res.json, null, 2));
+    toast({
+      title: 'GSTR-1 JSON saved',
+      content: res.warnings.length
+        ? `${res.warnings.length} warning(s): ${res.warnings[0]}`
+        : `B2B: ${res.summary.b2bCount}, B2CL: ${res.summary.b2clCount}, B2CS: ${res.summary.b2csRows}, Exports: ${res.summary.expCount}, HSN: ${res.summary.hsnRows}`,
+      tone: res.warnings.length ? 'warning' : 'success',
+    });
+  } catch (e) {
+    toast({ title: "Couldn't export GSTR-1 JSON", content: errorMessage(e), tone: 'error' });
+  }
+}
+
 /** The boxes alone, for bridging software to send. */
 function exportFigures() {
   if (!report.value) return;
+  if (form.value.kind === 'uk-vat') {
+    void saveCsv(`UK VAT MTD ${period.value.from} to ${period.value.to}`, buildMtdVatBridgeCsv({
+      vatNumber: books.value.taxId,
+      periodStart: period.value.from,
+      periodEnd: period.value.to,
+      rows: rows.value,
+    }));
+    return;
+  }
   void saveCsv(`${form.value.short} figures ${period.value.from} to ${period.value.to}`, [
     ['Period start', 'Period end', 'Box', 'Description', 'Amount'],
     ...rows.value.filter((r) => !r.info).map((r) => [period.value.from, period.value.to, r.code, r.label, csvMoney(r.value)]),
@@ -427,6 +460,7 @@ const historyHeads = computed(() => form.value.headline({}).map((h) => h.label))
       ? { label: 'Export VAT figures', icon: 'mdi:file-delimited-outline', onAction: exportFigures }
       : { label: 'Export detail CSV', icon: 'mdi:file-delimited-outline', onAction: exportCsv }"
     :secondary-actions="[
+      ...(kind === 'in-gst' ? [{ label: 'Export GSTR-1 JSON', icon: 'mdi:file-delimited-outline', onAction: exportGstr1Json }] : []),
       ...(form.exportsFigures ? [{ label: 'Export detail CSV', icon: 'mdi:file-delimited-outline', onAction: exportCsv }] : []),
       { label: 'Print / Save PDF', icon: 'mdi:printer-outline', onAction: () => printElement(showForm ? formSheet : sheet) },
     ]"

@@ -39,14 +39,17 @@ const books = computed(() => session.books!);
 const country = computed(() => books.value.country);
 const money = (v: number) => formatMoney(v, books.value.currency);
 const dist = (tenths: number) => (tenths / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
-const cents = (tenthsOfCent: number) => `${(tenthsOfCent / 10).toLocaleString(undefined, { maximumFractionDigits: 1 })}¢`;
+const isMiles = computed(() => country.value === 'US' || country.value === 'GB');
+const cents = (tenthsOfCent: number) => `${(tenthsOfCent / 10).toLocaleString(undefined, { maximumFractionDigits: 1 })}${country.value === 'GB' ? 'p' : '¢'}`;
 
-const unit = computed(() => (country.value === 'US' ? 'miles' : 'km'));
+const unit = computed(() => (isMiles.value ? 'miles' : 'km'));
 const words = computed(() => ({
   US: { title: 'Mileage', rate: 'Standard mileage rate', actual: 'Actual car costs', uses: 'Schedule C line 9 uses', report: '/reports/schedule-c', reportName: 'Schedule C', authority: 'the IRS' },
   AU: { title: 'Car trips', rate: 'Cents per km', actual: 'Logbook (actual costs)', uses: 'Motor vehicle expenses use', report: '/reports/income-tax-return', reportName: 'Business schedule', authority: 'the ATO' },
   NZ: { title: 'Vehicle trips', rate: 'Kilometre rates', actual: 'Actual costs (logbook)', uses: 'Vehicle expenses use', report: '/reports/income-tax-return', reportName: 'IR10', authority: 'IRD' },
-}[country.value as 'US' | 'AU' | 'NZ']));
+  GB: { title: 'Mileage', rate: 'HMRC mileage rates', actual: 'Actual vehicle costs', uses: 'SA103 box 14 uses', report: '/reports/income-tax-return', reportName: 'SA103', authority: 'HMRC' },
+  CA: { title: 'Vehicle trips', rate: 'CRA per-km rates', actual: 'Actual vehicle costs', uses: 'T2125 line 9281 uses', report: '/reports/income-tax-return', reportName: 'T2125', authority: 'the CRA' },
+}[country.value as 'US' | 'AU' | 'NZ' | 'GB' | 'CA']));
 
 const ys = computed(() => books.value.fiscalYearStart);
 const thisYear = incomeYearOf(today(), ys.value);
@@ -106,7 +109,7 @@ const fuelOptions = [
 const columns = computed<DataTableColumnType[]>(() => [
   { key: 'date', label: 'Date', width: 120 },
   { key: 'purpose', label: 'Purpose', minWidth: 220 },
-  { key: 'distanceTenths', label: country.value === 'US' ? 'Miles' : 'Km', width: 100 },
+  { key: 'distanceTenths', label: isMiles.value ? 'Miles' : 'Km', width: 100 },
   { key: 'rate', label: country.value === 'NZ' ? 'Tier 1 rate' : 'Rate', width: 100 },
   { key: 'value', label: 'At the rate', width: 120 },
 ]);
@@ -174,9 +177,10 @@ function rowActions(t: Trip) {
 function exportCsv() {
   const d = data.value;
   if (!d) return;
-  const u = country.value === 'US' ? 'Miles' : 'Km';
+  const u = isMiles.value ? 'Miles' : 'Km';
+  const rateCol = country.value === 'GB' ? 'Rate (pence a mile)' : `Rate (cents a ${isMiles.value ? 'mile' : 'km'})`;
   void saveCsv(`${words.value.title} ${incomeYearLabel(year.value, ys.value)}`, [
-    ['Date', 'Purpose', 'From', 'To', 'Vehicle', u, `Rate (cents a ${country.value === 'US' ? 'mile' : 'km'})`, 'At the rate'],
+    ['Date', 'Purpose', 'From', 'To', 'Vehicle', u, rateCol, 'At the rate'],
     ...[...d.trips].reverse().map((t) => [t.date, t.purpose, t.fromPlace ?? '', t.toPlace ?? '', t.vehicle ?? '', (t.distanceTenths / 10).toFixed(1), (t.rate / 10).toFixed(1), csvMoney(Math.round((t.distanceTenths * t.rate) / 100))]),
     ['', 'Total', '', '', '', (d.distanceTenths / 10).toFixed(1), '', csvMoney(d.claim.deduction)],
     ...(d.inputs.vehicleTotalTenths ? [['', `Total ${u.toLowerCase()} for the year (odometer)`, '', '', '', (d.inputs.vehicleTotalTenths / 10).toFixed(1), '', '']] : []),
@@ -193,7 +197,7 @@ function exportCsv() {
     :secondary-actions="[{ label: 'Export CSV', icon: 'mdi:file-delimited-outline', onAction: exportCsv }]"
   >
     <div class="Controls">
-      <Select v-model="year" :label="country === 'US' ? 'Tax year' : 'Income year'" :options="yearOptions" />
+      <Select v-model="year" :label="country === 'US' || country === 'GB' || country === 'CA' ? 'Tax year' : 'Income year'" :options="yearOptions" />
       <div>
         <div class="Label">{{ words.uses }}</div>
         <SegmentedControl
@@ -235,7 +239,7 @@ function exportCsv() {
         <CardSection>
           <div class="subdued Small">Business use</div>
           <div class="Big">{{ data?.businessPct != null ? `${data.businessPct}%` : '–' }}</div>
-          <div class="subdued Small">{{ data && data.vehicles.length > 1 ? 'All the cars together' : data?.loggedPct != null ? `${data.loggedPct}% from the trips logged` : 'Enter the year’s total km to work it out' }}</div>
+          <div class="subdued Small">{{ data && data.vehicles.length > 1 ? 'All the cars together' : data?.loggedPct != null ? `${data.loggedPct}% from the trips logged` : `Enter the year’s total ${unit} to work it out` }}</div>
         </CardSection>
       </Card>
     </div>
@@ -247,15 +251,15 @@ function exportCsv() {
         :title="`${vehicleName(v.name)} this year`"
       >
         <p v-if="data.vehicles.length > 1" class="subdued Small Vehicle">
-          {{ dist(v.distanceTenths) }} business km in {{ v.trips }} trips · {{ money(v.claim.deduction) }} at the rate{{ v.claim.capped ? ' (5,000 km most)' : '' }}{{ v.businessPct != null ? ` · ${v.businessPct}% business use` : '' }}
+          {{ dist(v.distanceTenths) }} business {{ unit }} in {{ v.trips }} trips · {{ money(v.claim.deduction) }} at the rate{{ v.claim.capped ? ' (5,000 km most)' : '' }}{{ v.businessPct != null ? ` · ${v.businessPct}% business use` : '' }}
         </p>
         <FormLayout v-if="typed[v.name]">
           <FormLayoutGroup>
             <TextField
               v-model="typed[v.name].total"
-              label="Total km driven in the year"
+              :label="`Total ${unit} driven in the year`"
               inputmode="decimal"
-              :help-text="country === 'NZ' ? 'From the odometer, private km too. Tier 1 covers the business share of the first 14,000 km.' : 'From the odometer at the start and end of the year, private km too.'"
+              :help-text="country === 'NZ' ? 'From the odometer, private km too. Tier 1 covers the business share of the first 14,000 km.' : `From the odometer at the start and end of the year, private ${unit} too.`"
               @blur="saveTotal(v.name)"
               @keydown.enter="saveTotal(v.name)"
             />
@@ -264,7 +268,7 @@ function exportCsv() {
               label="Business use from your logbook"
               suffix="%"
               :placeholder="v.loggedPct != null ? String(v.loggedPct) : ''"
-              :help-text="country === 'AU' ? 'A 12-week logbook sets it for 5 years.' : 'A 90-day logbook sets it for 3 years.'"
+              :help-text="country === 'AU' ? 'A 12-week logbook sets it for 5 years.' : country === 'NZ' ? 'A 90-day logbook sets it for 3 years.' : 'Used when claiming actual vehicle costs instead of the flat rate.'"
               @blur="savePct(v.name)"
               @keydown.enter="savePct(v.name)"
             />
@@ -310,6 +314,16 @@ function exportCsv() {
         continuous weeks, good for 5 years) you claim the business share of actual costs instead. Keep the odometer
         readings either way. Travel between home and a regular workplace is private.
       </template>
+      <template v-else-if="country === 'GB'">
+        HMRC simplified mileage rates are 45p a mile for the first 10,000 business miles and 25p after that. They cover
+        fuel, repairs, insurance and capital allowances for the vehicle; once chosen for a vehicle, keep using it for as
+        long as you use that vehicle in the business.
+      </template>
+      <template v-else-if="country === 'CA'">
+        Sole proprietors normally claim the business-use share of actual vehicle expenses (logged with a full-year or
+        base-year logbook). The CRA per-km rate is shown as a reference benchmark; switch to Actual vehicle costs if
+        claiming actual running expenses on T2125.
+      </template>
       <template v-else>
         Kilometre rates include depreciation, so don't claim it as well, and once you choose a method for a vehicle you
         keep it. Without a logbook (90 days, good for 3 years) a sole trader can claim at most 25% of running costs.
@@ -330,7 +344,7 @@ function exportCsv() {
         <FormLayout>
           <FormLayoutGroup>
             <DatePicker v-model="form.date" type="date" model-format="YYYY-MM-DD" label="Date" />
-            <TextField v-model="form.distance" :label="country === 'US' ? 'Miles' : 'Km'" inputmode="decimal" :error="errors.distance" />
+            <TextField v-model="form.distance" :label="isMiles ? 'Miles' : 'Km'" inputmode="decimal" :error="errors.distance" />
           </FormLayoutGroup>
           <TextField v-model="form.purpose" label="Business purpose" placeholder="e.g. Site visit for the Lee kitchen job" required :error="errors.purpose" />
           <FormLayoutGroup>

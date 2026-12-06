@@ -6,9 +6,10 @@ import { computed } from 'vue';
 import type { Books, DocType, InvoiceLine, InvoiceStatus, InvoiceTemplate, Sender } from '../lib/api';
 import { formatDay } from '../lib/dates';
 import { formatMoney } from '../lib/money';
-import { effectiveProfile, lineRateText, taxHeadsFor } from '../shared/countries';
+import { effectiveProfile, lineRateText, localeFor, taxHeadsFor } from '../shared/countries';
 import { foreignBalance, fxRateText } from '../shared/currency';
 import { EXPORT_PLACE, exportEndorsement, gstSplit, gstinState, inStateName } from '../shared/india';
+import { REVERSE_CHARGE_NOTICE } from '../shared/vat';
 import { TAX_CODE_MAP, taxCodeLabel } from '../shared/tax';
 import { fillPlaceholders, fromLines, labelDefault, normaliseLayout, priceLabel, type FromLine, type LabelKey, type ShowKey, type TemplateSection } from '../shared/templateLayout';
 
@@ -144,7 +145,9 @@ const fromClass = (l: FromLine, i: number) => [
   { Doc__ghost: l.empty },
 ];
 const ghostFor = (l: FromLine) => (l.field === 'from.taxId' ? `Your ${taxIdLabel.value}` : l.ghost);
-const money = (v: number) => formatMoney(v, currency.value, props.books.documentCurrencyDisplay);
+const docLocale = computed(() => props.books.documentLocale || localeFor(props.books.country));
+const money = (v: number) => formatMoney(v, currency.value, props.books.documentCurrencyDisplay, docLocale.value);
+const docDay = (iso: string) => formatDay(iso, props.books.dateFormat, props.books.documentLocale || undefined);
 
 /** Wording that only makes sense on invoices keeps its quote/credit-note form there. */
 const PER_TYPE: Partial<Record<LabelKey, Partial<Record<DocType, string>>>> = {
@@ -179,16 +182,35 @@ const placeLine = computed(() => (isExport.value ? 'Outside India' : stateLine(p
 const lineRate = (l: { taxRatePpm?: number | null }) => l.taxRatePpm ?? props.invoice.taxRatePpm ?? props.books.taxRatePpm;
 /** Each line has its own rate here, so it's printed beside the line and the tax splits by rate in the totals. */
 const lineRated = computed(() => !!tax.value?.lineRates && type.value !== 'quote');
-const taxHeads = computed(() => taxHeadsFor(
-  props.books.country,
-  props.invoice.lines.map((l) => ({ ratePpm: lineRate(l), tax: foreign.value ? l.fcTax ?? 0 : l.tax })),
-  gstSplit(props.invoice.placeOfSupply, homeState.value),
-));
+const taxHeads = computed(() => {
+  const multi = props.invoice.lines.flatMap((l) => l.lineTaxes ?? []);
+  if (multi.length) {
+    const byKey = new Map<string, { label: string; value: number }>();
+    for (const c of multi) {
+      if (!c.taxAmount) continue;
+      const pct = c.ratePpm / 10_000;
+      const key = `${c.agency}|${c.name}|${c.ratePpm}`;
+      const cur = byKey.get(key) ?? { label: `${c.name} @ ${pct}%`, value: 0 };
+      cur.value += c.taxAmount;
+      byKey.set(key, cur);
+    }
+    return [...byKey.values()];
+  }
+  return taxHeadsFor(
+    props.books.country,
+    props.invoice.lines.map((l) => ({ ratePpm: lineRate(l), tax: foreign.value ? l.fcTax ?? 0 : l.tax })),
+    gstSplit(props.invoice.placeOfSupply, homeState.value),
+  );
+});
 /** HMRC wants the VAT total in sterling, on any invoice in another currency. */
 const taxInBooks = computed(() => (foreign.value && props.books.country === 'GB' && props.invoice.tax
   ? `VAT ${formatMoney(props.invoice.tax, props.books.currency, props.books.documentCurrencyDisplay)}`
   : ''));
-const endorsement = computed(() => (india.value && isExport.value && type.value === 'invoice' ? exportEndorsement(props.invoice.exportMode ?? 'lut') : ''));
+const endorsement = computed(() => {
+  if (india.value && isExport.value && type.value === 'invoice') return exportEndorsement(props.invoice.exportMode ?? 'lut');
+  if (!india.value && type.value === 'invoice' && props.invoice.lines.some((l) => l.taxCode === 'RCS')) return REVERSE_CHARGE_NOTICE;
+  return '';
+});
 const countryName = computed(() => {
   const c = props.invoice.contactCountry;
   if (!c) return '';
@@ -202,8 +224,8 @@ const fill = (text: string | null | undefined) =>
   fillPlaceholders(text ?? '', {
     customer: props.invoice.contactName,
     number: props.invoice.number,
-    issue_date: formatDay(props.invoice.issueDate),
-    due_date: formatDay(props.invoice.dueDate),
+    issue_date: docDay(props.invoice.issueDate),
+    due_date: docDay(props.invoice.dueDate),
     total: money(shown.value.total),
     amount_due: money(amountDue.value),
     business: from.value.name,
@@ -265,14 +287,15 @@ const stamp = computed(() => {
             <template v-else><component :is="p.bold ? 'strong' : 'span'" v-for="(p, j) in l.parts" :key="j">{{ p.text }}</component></template>
           </div>
           <div v-if="india && stateLine(homeState)" class="Doc__taxId">State: {{ stateLine(homeState) }}</div>
+          <div v-if="books.country === 'CA' && books.provTaxEnabled && books.provTaxId && taxOn" class="Doc__taxId">{{ books.homeState === 'QC' ? 'QST' : books.homeState === 'MB' ? 'RST' : 'PST' }} {{ books.provTaxId }}</div>
         </div>
         <div class="Doc__titleBlock">
           <h1 class="Doc__title" :data-edit="edit('title')">{{ title }}</h1>
           <dl class="Doc__meta">
             <div :data-edit="edit('label.invoiceNo')"><dt>{{ label('invoiceNo') }}</dt><dd>{{ invoice.number }}</dd></div>
-            <div :data-edit="edit('label.issued')"><dt>{{ label('issued') }}</dt><dd>{{ formatDay(invoice.issueDate) }}</dd></div>
-            <div v-if="type === 'quote'"><dt>Valid until</dt><dd>{{ formatDay(invoice.dueDate) }}</dd></div>
-            <div v-else-if="type === 'invoice' && show.dueDate" :data-edit="edit('label.due')"><dt>{{ label('due') }}</dt><dd>{{ formatDay(invoice.dueDate) }}</dd></div>
+            <div :data-edit="edit('label.issued')"><dt>{{ label('issued') }}</dt><dd>{{ docDay(invoice.issueDate) }}</dd></div>
+            <div v-if="type === 'quote'"><dt>Valid until</dt><dd>{{ docDay(invoice.dueDate) }}</dd></div>
+            <div v-else-if="type === 'invoice' && show.dueDate" :data-edit="edit('label.due')"><dt>{{ label('due') }}</dt><dd>{{ docDay(invoice.dueDate) }}</dd></div>
             <div v-if="type === 'credit' && invoice.sourceNumber"><dt>For invoice</dt><dd>{{ invoice.sourceNumber }}</dd></div>
             <div v-if="invoice.reference && show.reference" :data-edit="edit('label.reference')"><dt>{{ label('reference') }}</dt><dd>{{ invoice.reference }}</dd></div>
             <div v-if="india && placeLine"><dt>Place of supply</dt><dd>{{ placeLine }}</dd></div>

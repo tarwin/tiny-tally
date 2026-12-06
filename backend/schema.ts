@@ -870,4 +870,30 @@ export const migrations: string[] = [
   `
   ALTER TABLE assets ADD COLUMN is_new_asset INTEGER NOT NULL DEFAULT 0;
   `,
+  // v32: multi-component line taxes (5.1) for compound/multi-agency regimes such as
+  // Canadian GST + provincial PST/RST/QST. Single-tax countries leave these empty.
+  `
+  CREATE TABLE doc_line_taxes (
+    id INTEGER PRIMARY KEY,
+    line_id INTEGER NOT NULL REFERENCES invoice_lines(id) ON DELETE CASCADE,
+    agency TEXT NOT NULL,
+    name TEXT NOT NULL,
+    rate_ppm INTEGER NOT NULL,
+    tax_amount INTEGER NOT NULL,
+    claimable_amount INTEGER NOT NULL
+  );
+  CREATE INDEX doc_line_taxes_line ON doc_line_taxes (line_id);
+
+  CREATE TABLE entry_line_taxes (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    split_id INTEGER REFERENCES entry_splits(id) ON DELETE CASCADE,
+    agency TEXT NOT NULL,
+    name TEXT NOT NULL,
+    rate_ppm INTEGER NOT NULL,
+    tax_amount INTEGER NOT NULL,
+    claimable_amount INTEGER NOT NULL
+  );
+  CREATE INDEX entry_line_taxes_entry ON entry_line_taxes (entry_id);
+  `,
 ];

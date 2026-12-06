@@ -161,9 +161,13 @@ export function estimatedTax(p: { year: number; today: string; project?: boolean
 
   const se = selfEmploymentTax(profit, year, inputs.wages ?? 0);
   const halfSe = Math.round(se.tax / 2);
+  const taxableBase = Math.max(0, profit - halfSe);
+  const qbi = inputs.qbiDeduction ? Math.round(taxableBase * 0.2) : 0;
   const incomeTaxPct = inputs.incomeTaxPct ?? 12;
-  const incomeTax = Math.round((Math.max(0, profit - halfSe) * incomeTaxPct) / 100);
-  const projectedTax = se.tax + incomeTax;
+  const incomeTax = Math.round((Math.max(0, taxableBase - qbi) * incomeTaxPct) / 100);
+  const stateTaxPct = inputs.stateTaxPct ?? 0;
+  const stateTax = Math.round((taxableBase * stateTaxPct) / 100);
+  const projectedTax = se.tax + incomeTax + stateTax;
   // Paying at least last year's tax (110% for higher incomes) in four parts avoids the penalty.
   const safeHarbor = inputs.priorYearTax != null ? Math.round((inputs.priorYearTax * (inputs.priorYearHighIncome ? 110 : 100)) / 100) : null;
   const target = safeHarbor != null ? Math.min(projectedTax, safeHarbor) : projectedTax;
@@ -197,8 +201,11 @@ export function estimatedTax(p: { year: number; today: string; project?: boolean
     profitSoFar: soFar,
     profit,
     selfEmployment: { netEarnings: se.netEarnings, tax: se.tax, halfDeduction: halfSe, wageBase: rules.socialSecurityWageBase },
+    qbi,
     incomeTaxPct,
     incomeTax,
+    stateTaxPct,
+    stateTax,
     projectedTax,
     safeHarbor,
     target,

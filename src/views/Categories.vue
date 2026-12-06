@@ -62,7 +62,7 @@ const columns = computed<DataTableColumnType[]>(() => [
         label: returnName.value,
         width: 240,
         format: (v: string | null, row: Category) =>
-          v === 'estimated-tax'
+          v === 'estimated-tax' && instalmentWord.value
             ? instalmentWord.value
             : v === INDIRECT_TAX_KEY
             ? `${booksProfile().tax?.name ?? 'Tax'} settlement`
@@ -74,9 +74,24 @@ const columns = computed<DataTableColumnType[]>(() => [
   { key: 'uses', label: 'Transactions', type: 'integer' as const, width: 140 },
 ]);
 
-/** Australia's P8 labels or New Zealand's IR10 boxes; null for the US (Schedule C) . */
+/** AU (P8), NZ (IR10), UK (SA103), or Canada (T2125); null for the US (Schedule C). */
 const otherReturn = computed(() => incomeReturnFor(session.books?.country ?? ''));
-const returnName = computed(() => (usesScheduleC.value ? 'Schedule C' : otherReturn.value?.country === 'AU' ? 'Business schedule' : 'IR10'));
+const returnName = computed(() => {
+  if (usesScheduleC.value) return 'Schedule C';
+  const c = otherReturn.value?.country;
+  if (c === 'AU') return 'Business schedule';
+  if (c === 'GB') return 'SA103';
+  if (c === 'CA') return 'T2125';
+  return 'IR10';
+});
+const returnFieldLabel = computed(() => {
+  if (usesScheduleC.value) return 'Schedule C line';
+  const c = otherReturn.value?.country;
+  if (c === 'AU') return 'Business schedule label (P8)';
+  if (c === 'GB') return 'SA103 box';
+  if (c === 'CA') return 'T2125 line';
+  return 'IR10 box';
+});
 const usesReturn = computed(() => usesScheduleC.value || !!otherReturn.value);
 const otherMap = computed(() => new Map((otherReturn.value?.lines ?? []).map((l) => [l.key, l])));
 function lineText(v: string | null) {
@@ -86,7 +101,7 @@ function lineText(v: string | null) {
   return l ? `${l.code} ${l.label}` : 'Not mapped';
 }
 const lineHelp = (v: string | null) => (v === 'form-4797' ? FORM_4797.description : v ? (usesScheduleC.value ? SCHEDULE_C_MAP[v]?.help : otherMap.value.get(v)?.help) : undefined);
-const instalmentWord = computed(() => ({ US: 'Estimated tax payments (Form 1040-ES)', AU: 'PAYG instalments', NZ: 'Provisional tax payments' } as Record<string, string>)[session.books?.country ?? 'US']);
+const instalmentWord = computed(() => ({ US: 'Estimated tax payments (Form 1040-ES)', AU: 'PAYG instalments', NZ: 'Provisional tax payments' } as Record<string, string | undefined>)[session.books?.country ?? '']);
 const isIndirectSettlement = computed(() => form.value.reportLine === INDIRECT_TAX_KEY);
 function setIndirectTax(on: boolean) {
   form.value.reportLine = on ? INDIRECT_TAX_KEY : form.value.reportLine === INDIRECT_TAX_KEY ? null : form.value.reportLine;
@@ -271,7 +286,7 @@ const maxHeight = useFillHeight(tableBox);
           <Select
             v-if="usesReturn && form.class === 'pnl'"
             v-model="form.reportLine"
-            :label="usesScheduleC ? 'Schedule C line' : otherReturn?.country === 'AU' ? 'Business schedule label (P8)' : 'IR10 box'"
+            :label="returnFieldLabel"
             :options="lineOptions"
             show-description
             :help-text="lineHelp(form.reportLine) ?? `Where this category's total goes on your ${returnName}.`"
@@ -284,7 +299,7 @@ const maxHeight = useFillHeight(tableBox);
             />
             <p class="subdued Hint">Clears the {{ booksProfile().tax!.account }} balance on your Balance Sheet.</p>
           </template>
-          <template v-if="usesReturn && form.class === 'tax' && form.kind === 'expense'">
+          <template v-if="instalmentWord && form.class === 'tax' && form.kind === 'expense'">
             <ToggleSwitch
               :model-value="form.reportLine === 'estimated-tax'"
               :label="`${instalmentWord} go here`"

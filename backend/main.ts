@@ -74,11 +74,15 @@ import {
   basReport,
   byContact,
   cashFlow,
+  gstr1Report,
+  in44adaReport,
+  inTdsReport,
   monthlyTotals,
   salesTaxReport,
   scheduleCReport,
   incomeReturnReport,
   setInventory,
+  t4aReport,
   deleteTaxReturn,
   listTaxReturns,
   profitAndLoss,
@@ -466,7 +470,7 @@ export const api: Record<string, TinyApiHandler> = {
 
   /** A sample business for the country, with about 16 months of activity. */
   'books.createDemo': async ({ dir, today, country }: { dir: string | null; today: string; country?: string }, _app, { window: win }) => {
-    const c: DemoCountry = isCountry(country) && country !== 'OTHER' ? country : 'AU';
+    const c: DemoCountry = isCountry(country) && country in DEMO_SETUP ? (country as DemoCountry) : 'AU';
     const folder = dir ?? (await internalDir());
     let name = DEMO_NAMES[c];
     for (let n = 2; await fileExists(folder + '/' + fileNameFor(name)); n++) name = `${DEMO_NAMES[c]} ${n}`;
@@ -855,6 +859,10 @@ Object.assign(api, {
   'reports.monthly': async (p: Parameters<typeof monthlyTotals>[0]) => monthlyTotals(p),
   'reports.byContact': async (p: Parameters<typeof byContact>[0]) => byContact(p),
   'reports.bas': async (p: Parameters<typeof basReport>[0]) => basReport(p),
+  'reports.gstr1': async (p: Parameters<typeof gstr1Report>[0]) => gstr1Report(p),
+  'reports.inTds': async (p: Parameters<typeof inTdsReport>[0]) => inTdsReport(p),
+  'reports.in44ada': async (p: Parameters<typeof in44adaReport>[0]) => in44adaReport(p),
+  'reports.t4a': async (p: Parameters<typeof t4aReport>[0]) => t4aReport(p),
   'reports.salesTax': async (p: Parameters<typeof salesTaxReport>[0]) => salesTaxReport(p),
   'reports.scheduleC': async (p: Parameters<typeof scheduleCReport>[0]) => scheduleCReport(p),
   'scheduleC.setInventory': async (p: Parameters<typeof setInventory>[0]) => setInventory(p),

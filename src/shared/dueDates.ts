@@ -166,6 +166,16 @@ export function caGstDue(periodStart: string, periodEnd: string): string {
 }
 
 /**
+ * India: GSTR-1 is due the 11th of the next month for monthly filers, or
+ * the 13th of the month after the quarter for QRMP quarterly filers.
+ */
+export function inGstr1Due(periodStart: string, periodEnd: string): string {
+  const months = periodMonths(periodStart, periodEnd);
+  const [y, m] = monthAfter(periodEnd);
+  return `${y}-${pad(m)}-${months === 1 ? '11' : '13'}`;
+}
+
+/**
  * India: GSTR-3B is due the 20th of the next month for monthly filers, or
  * the 22nd (earlier state group) for quarterly QRMP filers.
  */
@@ -173,6 +183,29 @@ export function inGstDue(periodStart: string, periodEnd: string): string {
   const months = periodMonths(periodStart, periodEnd);
   const [y, m] = monthAfter(periodEnd);
   return `${y}-${pad(m)}-${months === 1 ? '20' : '22'}`;
+}
+
+/** Singapore: IRAS GST F5 is due 1 month after the end of the accounting period (last day of following month). */
+export function sgGstDue(periodEnd: string): string {
+  const [y, m] = monthAfter(periodEnd);
+  return endOfMonth(y, m);
+}
+
+/** Ireland: Revenue VAT3 is due on the 23rd of the following month for ROS online filers (19th on paper). */
+export function ieVatDue(periodEnd: string): string {
+  const [y, m] = monthAfter(periodEnd);
+  return `${y}-${pad(m)}-23`;
+}
+
+/** South Africa: SARS VAT201 via eFiling is due on the last business day of the following month. */
+export function zaVatDue(periodEnd: string): string {
+  const [y, m] = monthAfter(periodEnd);
+  let d = endOfMonth(y, m);
+  for (;;) {
+    const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (dow !== 0 && dow !== 6) return d;
+    d = addDays(d, -1);
+  }
 }
 
 /** Unified indirect-tax return due date for any supported country, or null when unknown. */
@@ -188,6 +221,9 @@ export function taxReturnDue(
     case 'GB': return ukVatDue(periodEnd);
     case 'CA': return caGstDue(periodStart, periodEnd);
     case 'IN': return inGstDue(periodStart, periodEnd);
+    case 'SG': return sgGstDue(periodEnd);
+    case 'IE': return ieVatDue(periodEnd);
+    case 'ZA': return zaVatDue(periodEnd);
     default: return null;
   }
 }

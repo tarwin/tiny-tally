@@ -5,8 +5,8 @@
 // contractors with no ABN, which may have needed 47% withheld.
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Banner, Button, Card, CardSection, DataTable, Page, Select, type DataTableColumnType } from '@octans/ui';
-import { api, type TparReport } from '../lib/api';
+import { Banner, Button, Card, CardSection, DataTable, Page, Select, toast, type DataTableColumnType } from '@octans/ui';
+import { api, errorMessage, type TparReport } from '../lib/api';
 import { saveCsv } from '../lib/csv';
 import { formatDay, today } from '../lib/dates';
 import { onBooksChanged } from '../lib/live';
@@ -14,6 +14,7 @@ import { formatMoney } from '../lib/money';
 import { printElement } from '../lib/print';
 import { session } from '../lib/session';
 import { incomeYearLabel, incomeYearOf } from '../shared/incomeYear';
+import { buildTparFile } from '../shared/tparFile';
 
 const router = useRouter();
 const books = computed(() => session.books!);
@@ -60,6 +61,41 @@ function exportCsv() {
     ...paid.value.map((p) => [p.abn ?? '', p.legalName ?? p.name, p.address ?? '', p.phone ?? '', p.email ?? '', dollars(p.gross), dollars(p.gst), dollars(p.withheld)]),
   ]);
 }
+
+async function exportAtoFile() {
+  const r = report.value;
+  if (!r) return;
+  const tns = await api.listTradingNames().catch(() => []);
+  const def = tns.find((t) => t.isDefault) ?? tns[0];
+  const { text, warnings } = buildTparFile({
+    year: r.year,
+    from: r.from,
+    to: r.to,
+    createdDate: today(),
+    payer: {
+      abn: r.payer.abn,
+      name: r.payer.name,
+      tradingName: def?.name,
+      address: def?.address ?? undefined,
+      phone: def?.phone ?? undefined,
+      email: def?.email ?? undefined,
+    },
+    payees: paid.value,
+  });
+  const path = await tiny.dialog.saveFile({ name: `TPAR-${r.year}.C01` });
+  if (!path) return;
+  try {
+    await api.writeText(path, text);
+    toast({
+      title: warnings.length ? 'TPAR file saved with warnings' : 'ATO TPAR file saved',
+      content: warnings.length ? warnings[0] : 'Upload via ATO Online Services for Business (File transfer).',
+      tone: warnings.length ? 'warning' : 'success',
+      actions: [{ label: 'Show', onAction: () => void tiny.app.shell.reveal(path) }],
+    });
+  } catch (e) {
+    toast({ title: "Couldn't save TPAR file", content: errorMessage(e), tone: 'error' });
+  }
+}
 </script>
 
 <template>
@@ -67,8 +103,11 @@ function exportCsv() {
     title="Taxable payments annual report"
     :breadcrumbs="[{ label: 'Reports', onAction: () => router.push('/reports') }]"
     size="fullWidth"
-    :primary-action="{ label: 'Export CSV', icon: 'mdi:file-delimited-outline', onAction: exportCsv }"
-    :secondary-actions="[{ label: 'Print / Save PDF', icon: 'mdi:printer-outline', onAction: () => printElement(sheet) }]"
+    :primary-action="{ label: 'Export ATO file (.C01)', icon: 'mdi:file-upload-outline', onAction: exportAtoFile }"
+    :secondary-actions="[
+      { label: 'Export CSV', icon: 'mdi:file-delimited-outline', onAction: exportCsv },
+      { label: 'Print / Save PDF', icon: 'mdi:printer-outline', onAction: () => printElement(sheet) },
+    ]"
   >
     <div class="Controls">
       <Select v-model="year" label="Income year" :options="yearOptions" />

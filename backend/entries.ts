@@ -4,6 +4,7 @@ import { empty, insertValues, join, raw, set, sql, type Sql } from './sql';
 import { assertUnlocked, booksProfile, getSettings } from './settings';
 import { TAX_CODE_MAP, claimableTax, isTaxCode, lineRateOr, taxCodeOr, taxFromInclusive, type TaxCode } from '../src/shared/tax';
 import { abnError, defaultLineRate, tinError } from '../src/shared/countries';
+import { caProvTax, caTaxWord } from '../src/shared/canada';
 import { resolveTaxRate } from './usTax';
 
 type EntryKind = 'income' | 'expense' | 'transfer';
@@ -229,6 +230,7 @@ export function saveEntry(input: EntryInput) {
   let taxRatePpm: number | null = null;
   let lines: CategoryShare[] | null = null;
   let lineMemo: string | null = null;
+  let singleTaxes: LineTaxComp[] = [];
   if (kind === 'transfer') {
     const to = requireRow('accounts', input.toAccountId, 'the account the money goes to');
     if (to.id === account.id) throw new Error('Pick two different accounts for a transfer.');
@@ -257,6 +259,7 @@ export function saveEntry(input: EntryInput) {
       const single = share(line ?? { categoryId: input.categoryId as number, amount, taxCode: input.taxCode, taxAmount: input.taxAmount, taxRatePpm: input.taxRatePpm }, !line && !!input.refund);
       if (line && single.amount !== amount) throw new Error("The split lines don't add up to the amount. Change a line, or the amount, so they match.");
       ({ categoryId, taxCode, taxAmount, taxRateId, taxRatePpm } = single);
+      singleTaxes = single.lineTaxes ?? [];
       lineMemo = typeof line?.memo === 'string' && line.memo.trim() ? line.memo.trim() : null;
     }
   }
@@ -279,9 +282,33 @@ export function saveEntry(input: EntryInput) {
     } else {
       id = one<{ id: number }>(db, sql`INSERT INTO entries ${insertValues(row)} RETURNING id`)!.id;
     }
-    writeSplits(id, lines ?? []);
+    const splitIds = writeSplits(id, lines ?? []);
+    run(db, 'DELETE FROM entry_line_taxes WHERE entry_id = ?', id);
+    if (lines && lines.length) {
+      lines.forEach((l, i) => {
+        for (const comp of l.lineTaxes ?? []) {
+          run(db,
+            'INSERT INTO entry_line_taxes (entry_id, split_id, agency, name, rate_ppm, tax_amount, claimable_amount) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            id, splitIds[i] ?? null, comp.agency, comp.name, comp.ratePpm, comp.taxAmount, comp.claimableAmount);
+        }
+      });
+    } else {
+      for (const comp of singleTaxes) {
+        run(db,
+          'INSERT INTO entry_line_taxes (entry_id, split_id, agency, name, rate_ppm, tax_amount, claimable_amount) VALUES (?, NULL, ?, ?, ?, ?, ?)',
+          id, comp.agency, comp.name, comp.ratePpm, comp.taxAmount, comp.claimableAmount);
+      }
+    }
   })();
   return id;
+}
+
+interface LineTaxComp {
+  agency: string;
+  name: string;
+  ratePpm: number;
+  taxAmount: number;
+  claimableAmount: number;
 }
 
 /** What one category's share works out to: checked, with its tax. */
@@ -292,6 +319,7 @@ interface CategoryShare {
   taxAmount: number;
   taxRateId: number | null;
   taxRatePpm: number | null;
+  lineTaxes?: LineTaxComp[];
   memo?: string | null;
 }
 
@@ -333,10 +361,25 @@ function categoryShare(p: {
   // India, Canada and the UK: each transaction has its own rate.
   if (taxRules?.lineRates && TAX_CODE_MAP[code].taxable) out.taxRatePpm = lineRateOr(taxRules, line.taxRatePpm ?? p.previousRatePpm, defaultLineRate(settings, null, p.date)!);
   const override = line.taxAmount;
+  const caProv = settings.country === 'CA' && settings.provTaxEnabled ? caProvTax(settings.homeState) : null;
   if (!TAX_CODE_MAP[code].taxable) out.taxAmount = 0;
   else if (typeof override === 'number' && Number.isFinite(override)) {
     out.taxAmount = Math.round(override);
     if (out.taxAmount < 0 || out.taxAmount > amount) throw new Error("Tax can't be more than the amount.");
+  } else if (caProv) {
+    const fedPpm = out.taxRatePpm ?? settings.taxRatePpm;
+    const provPpm = caProv.ratePpm;
+    const baseNet = Math.round((amount * 1_000_000) / (1_000_000 + fedPpm + provPpm));
+    const fedRaw = Math.round((baseNet * fedPpm) / 1_000_000);
+    const provRaw = amount - baseNet - fedRaw;
+    const pct = cat.itc_pct ?? 100;
+    const fedClaim = side === 'expense' ? claimableTax(fedRaw, pct) : fedRaw;
+    const provClaim = side === 'expense' ? (caProv.claimable ? claimableTax(provRaw, pct) : 0) : provRaw;
+    out.taxAmount = fedClaim + provClaim;
+    out.lineTaxes = [
+      { agency: 'federal', name: caTaxWord(fedPpm), ratePpm: fedPpm, taxAmount: fedRaw, claimableAmount: fedClaim },
+      { agency: 'provincial', name: caProv.name, ratePpm: provPpm, taxAmount: provRaw, claimableAmount: provClaim },
+    ];
   } else {
     // US sales can be at one of several rates; everything else is at the books' rate.
     const rate = settings.country === 'US' && side === 'income' ? resolveTaxRate(p.taxRateId) : { id: null, ppm: settings.taxRatePpm };
@@ -347,20 +390,27 @@ function categoryShare(p: {
   return out;
 }
 
-/** Replaces an entry's split lines (none: it isn't split). */
-function writeSplits(entryId: number, lines: CategoryShare[]) {
+/** Replaces an entry's split lines (none: it isn't split), returning the split IDs in order. */
+function writeSplits(entryId: number, lines: CategoryShare[]): number[] {
   const { db } = getBooks();
   const old = all<any>(db, sql`SELECT * FROM entry_splits WHERE entry_id = ${entryId} ORDER BY sort, id`);
+  const ids: number[] = [];
   // Rewrite in place where a line is still there, so the change log shows what changed rather than all new lines.
   lines.forEach((l, i) => {
     const row = {
       sort: i, category_id: l.categoryId, amount: l.amount, tax_code: l.taxCode, tax_amount: l.taxAmount,
       tax_rate_ppm: l.taxRatePpm, memo: l.memo ?? null,
     };
-    if (old[i]) run(db, sql`UPDATE entry_splits SET ${set(row)} WHERE id = ${old[i].id}`);
-    else run(db, sql`INSERT INTO entry_splits ${insertValues({ entry_id: entryId, ...row })}`);
+    if (old[i]) {
+      run(db, sql`UPDATE entry_splits SET ${set(row)} WHERE id = ${old[i].id}`);
+      ids.push(old[i].id);
+    } else {
+      const ins = one<{ id: number }>(db, sql`INSERT INTO entry_splits ${insertValues({ entry_id: entryId, ...row })} RETURNING id`)!;
+      ids.push(ins.id);
+    }
   });
   for (const o of old.slice(lines.length)) run(db, sql`DELETE FROM entry_splits WHERE id = ${o.id}`);
+  return ids;
 }
 
 /** A split transaction's lines, in order. */

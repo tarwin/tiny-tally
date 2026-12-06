@@ -9,7 +9,7 @@
 // left or hit the bank).
 import type { CountryTax } from './countries';
 
-export type TaxCode = 'GST' | 'FRE' | 'EXP' | 'CAP' | 'INP' | 'NTR' | 'TAX' | 'NON' | 'ZER' | 'EXE' | 'OOS';
+export type TaxCode = 'GST' | 'FRE' | 'EXP' | 'CAP' | 'INP' | 'NTR' | 'TAX' | 'NON' | 'ZER' | 'EXE' | 'OOS' | 'RC' | 'RCS';
 
 /** Marks categories that settle the indirect-tax liability account (GST/BAS/VAT/sales tax payments and refunds). */
 export const INDIRECT_TAX_KEY = 'indirect-tax-settlement';
@@ -53,6 +53,9 @@ export const TAX_CODES: TaxCodeInfo[] = [
   { code: 'EXE', label: 'Exempt', role: 'exempt', taxable: false, sales: true, purchases: true, help: 'Financial services, interest, residential rent: left off the GST return' },
   // UK: a sale that's outside UK VAT, such as most services to customers abroad. It still counts in Box 6.
   { code: 'OOS', label: 'Outside the scope', role: 'outside-scope', taxable: false, sales: true, purchases: false, help: 'Outside UK VAT, such as most services to customers abroad (Box 6)' },
+  // UK & EU: reverse charge on cross-border B2B services/goods (5.2).
+  { code: 'RC', label: 'Reverse charge (purchase)', role: 'reverse-charge', taxable: false, selfAssessed: true, sales: false, purchases: true, help: 'Overseas B2B purchase: self-assessed output and input tax on the return (nets to zero)' },
+  { code: 'RCS', label: 'Reverse charge (sale)', role: 'reverse-charge', taxable: false, sales: true, purchases: false, help: 'Cross-border B2B sale where the customer accounts for VAT (0% charged)' },
   // US sales tax: charged on sales only; tax paid on purchases is part of the cost.
   { code: 'TAX', label: 'Taxable', role: 'standard', taxable: true, sales: true, purchases: false, help: 'Sales tax charged at your rate' },
   { code: 'NON', label: 'Not taxable', role: 'exempt', taxable: false, sales: true, purchases: false, help: 'Exempt or out of state: no sales tax charged' },

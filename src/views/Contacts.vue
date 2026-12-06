@@ -344,6 +344,13 @@ const maxHeight = useFillHeight(tableBox);
               courier or road freight, IT, or security, investigation or surveillance. The TPAR is due 28 August.
             </p>
           </template>
+          <template v-if="session.books?.country === 'CA' && form.kind === 'vendor'">
+            <ToggleSwitch v-model="form.is1099" label="Gets a T4A slip (Box 048)" />
+            <p class="subdued Hint">
+              For contractors and service providers paid $500 or more in a calendar year. T4A slips are due by the last day of February.
+            </p>
+            <TextField v-if="form.is1099" v-model="form.legalName" label="Legal name (for T4A slip)" :placeholder="form.name" />
+          </template>
           <template v-if="nz && form.kind === 'customer'">
             <TextField
               v-model="form.whtPct"

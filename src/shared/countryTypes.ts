@@ -15,19 +15,19 @@ export const PAPER: Record<PaperSize, { label: string; width: number; height: nu
   letter: { label: 'US Letter (8.5 × 11 in)', width: 215.9, height: 279.4, css: 'letter' },
 };
 
-export type Country = 'AU' | 'NZ' | 'US' | 'IN' | 'CA' | 'GB' | 'OTHER';
+export type Country = 'AU' | 'NZ' | 'US' | 'IN' | 'CA' | 'GB' | 'SG' | 'IE' | 'ZA' | 'OTHER';
 
 /** How often tax returns are filed. */
 export type TaxFrequency = 'monthly' | 'two-monthly' | 'quarterly' | 'six-monthly' | 'annual';
 export const TAX_FREQUENCIES: TaxFrequency[] = ['monthly', 'two-monthly', 'quarterly', 'six-monthly', 'annual'];
 
 export interface CountryFeatures {
-  incomeReturn: 'au-p8' | 'nz-ir10' | 'schedule-c' | null;
+  incomeReturn: 'au-p8' | 'nz-ir10' | 'schedule-c' | 'uk-sa103' | 'ca-t2125' | null;
   mileage: boolean;
   assets: boolean;
   /** 'client' (NZ/IN withholding on invoices), 'supplier-no-abn' (AU 47% on bills), or null. */
   withholding: 'client' | 'supplier-no-abn' | null;
-  contractorReport: 'tpar' | '1099-nec' | null;
+  contractorReport: 'tpar' | '1099-nec' | 't4a' | null;
   estimatedTax: 'payg' | 'provisional' | '1040-es' | null;
 }
 
@@ -64,7 +64,7 @@ export interface RegistrationThreshold {
   note: string;
 }
 
-export type TaxReportKind = 'bas' | 'nz-gst' | 'us-sales-tax' | 'in-gst' | 'ca-gst' | 'uk-vat' | 'generic-tax';
+export type TaxReportKind = 'bas' | 'nz-gst' | 'us-sales-tax' | 'in-gst' | 'ca-gst' | 'uk-vat' | 'sg-gst' | 'ie-vat' | 'za-vat' | 'generic-tax';
 
 export interface CountryTax {
   /** What the tax is called: 'GST', 'VAT', 'Sales tax'. */
@@ -123,6 +123,8 @@ export interface CountryProfile {
   /** What these books get, shown when choosing a country. */
   summary: string;
   currency: string;
+  /** Default BCP-47 locale for printed documents (e.g. 'en-AU', 'en-IE'). */
+  locale?: string;
   /** Whether the user picks their currency at setup (OTHER). */
   currencyEditable?: boolean;
   /** 'MM-DD' */

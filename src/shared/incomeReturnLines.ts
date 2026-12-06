@@ -22,7 +22,7 @@ export interface ReturnLine {
 }
 
 export interface IncomeReturn {
-  country: 'AU' | 'NZ';
+  country: 'AU' | 'NZ' | 'GB' | 'CA';
   title: string;
   short: string;
   lines: ReturnLine[];
@@ -100,10 +100,79 @@ export const NZ_IR10: IncomeReturn = {
   ],
 };
 
-export const INCOME_RETURNS = { AU: AU_P8, NZ: NZ_IR10 } as const;
+export const UK_SA103: IncomeReturn = {
+  country: 'GB',
+  title: 'Self-employment summary (SA103)',
+  short: 'SA103',
+  carKey: 'uk-car-travel',
+  homeOfficeKey: 'uk-rent-rates-power',
+  defaults: { income: 'uk-turnover', expense: 'uk-other-expenses' },
+  checked: '2026-11-03',
+  source: 'https://www.gov.uk/government/publications/self-assessment-self-employment-full-sa103f',
+  lines: [
+    { key: 'uk-turnover', code: '15', label: 'Business turnover', kind: 'income', help: 'Sales, fees and takings before VAT (if registered).' },
+    { key: 'uk-other-income', code: '16', label: 'Any other business income', kind: 'income', help: 'Grants, interest and other business income.' },
+    { key: 'uk-cogs', code: '17', label: 'Cost of goods bought for resale or goods used', kind: 'expense', costOfSales: true },
+    { key: 'uk-subcontractors', code: '18', label: 'Construction industry and subcontractor costs', kind: 'expense' },
+    { key: 'uk-wages', code: '19', label: 'Wages, salaries and other staff costs', kind: 'expense' },
+    { key: 'uk-car-travel', code: '20', label: 'Car, van and travel expenses', kind: 'expense', help: 'Travel costs, or HMRC mileage allowance (45p/25p per mile) from your trip log.' },
+    { key: 'uk-rent-rates-power', code: '21', label: 'Rent, rates, power and insurance costs', kind: 'expense', help: 'Premises costs, utilities, insurance and simplified working from home.' },
+    { key: 'uk-repairs', code: '22', label: 'Repairs and renewals of property and equipment', kind: 'expense' },
+    { key: 'uk-phone-office', code: '23', label: 'Phone, fax, stationery and other office costs', kind: 'expense' },
+    { key: 'uk-advertising', code: '24', label: 'Advertising and business entertainment costs', kind: 'expense', help: 'Note: client entertaining is generally disallowable for UK income tax.' },
+    { key: 'uk-interest', code: '25', label: 'Interest on bank and other loans', kind: 'expense' },
+    { key: 'uk-bank-charges', code: '26', label: 'Bank, credit card and other financial charges', kind: 'expense' },
+    { key: 'uk-bad-debts', code: '27', label: 'Irrecoverable debts written off', kind: 'expense' },
+    { key: 'uk-professional', code: '28', label: 'Accountancy, legal and other professional fees', kind: 'expense' },
+    { key: 'uk-depreciation', code: '29', label: 'Depreciation / Capital allowances', kind: 'expense', help: 'Capital allowances (AIA / writing-down allowances) from your asset register.' },
+    { key: 'uk-other-expenses', code: '30', label: 'Other business expenses', kind: 'expense' },
+  ],
+};
+
+export const CA_T2125: IncomeReturn = {
+  country: 'CA',
+  title: 'Statement of Business or Professional Activities (T2125)',
+  short: 'T2125',
+  carKey: 'ca-vehicle',
+  homeOfficeKey: 'ca-home-office',
+  defaults: { income: 'ca-sales', expense: 'ca-other-expenses' },
+  checked: '2026-11-03',
+  source: 'https://www.canada.ca/en/revenue-agency/services/forms-publications/forms/t2125.html',
+  lines: [
+    { key: 'ca-sales', code: '8000', label: 'Gross sales, commissions or fees', kind: 'income', help: 'Before GST/HST and provincial sales taxes.' },
+    { key: 'ca-other-income', code: '8230', label: 'Other income', kind: 'income', help: 'Grants, subsidies, interest and other business income.' },
+    { key: 'ca-purchases', code: '8320', label: 'Purchases during the year (cost of goods sold)', kind: 'expense', costOfSales: true },
+    { key: 'ca-advertising', code: '8521', label: 'Advertising', kind: 'expense' },
+    { key: 'ca-meals', code: '8523', label: 'Meals and entertainment', kind: 'expense', help: 'Generally 50% deductible for income tax.' },
+    { key: 'ca-bad-debts', code: '8590', label: 'Bad debts', kind: 'expense' },
+    { key: 'ca-insurance', code: '8690', label: 'Insurance', kind: 'expense' },
+    { key: 'ca-interest', code: '8710', label: 'Interest and bank charges', kind: 'expense' },
+    { key: 'ca-taxes-licences', code: '8760', label: 'Business taxes, licences and memberships', kind: 'expense' },
+    { key: 'ca-office', code: '8810', label: 'Office expenses', kind: 'expense' },
+    { key: 'ca-supplies', code: '8811', label: 'Office stationery and supplies', kind: 'expense' },
+    { key: 'ca-professional', code: '8860', label: 'Legal, accounting and other professional fees', kind: 'expense' },
+    { key: 'ca-subcontracts', code: '8871', label: 'Management and administration / Subcontracts', kind: 'expense' },
+    { key: 'ca-rent', code: '8910', label: 'Rent', kind: 'expense' },
+    { key: 'ca-repairs', code: '8960', label: 'Maintenance and repairs', kind: 'expense' },
+    { key: 'ca-wages', code: '9060', label: 'Salaries, wages and benefits', kind: 'expense' },
+    { key: 'ca-travel', code: '9200', label: 'Travel expenses', kind: 'expense' },
+    { key: 'ca-utilities', code: '9220', label: 'Utilities', kind: 'expense' },
+    { key: 'ca-telephone', code: '9225', label: 'Telephone and utilities / Software', kind: 'expense' },
+    { key: 'ca-vehicle', code: '9281', label: 'Motor vehicle expenses (not including CCA)', kind: 'expense', help: 'Business share of actual vehicle expenses, or trip log benchmark.' },
+    { key: 'ca-cca', code: '9936', label: 'Capital cost allowance (CCA)', kind: 'expense', help: 'Posted from your Asset register.' },
+    { key: 'ca-home-office', code: '9945', label: 'Business-use-of-home expenses', kind: 'expense' },
+    { key: 'ca-other-expenses', code: '9270', label: 'Other expenses', kind: 'expense' },
+  ],
+};
+
+export const INCOME_RETURNS = { AU: AU_P8, NZ: NZ_IR10, GB: UK_SA103, CA: CA_T2125 } as const;
 
 export function incomeReturnFor(country: string): IncomeReturn | null {
-  return country === 'AU' ? AU_P8 : country === 'NZ' ? NZ_IR10 : null;
+  if (country === 'AU') return AU_P8;
+  if (country === 'NZ') return NZ_IR10;
+  if (country === 'GB') return UK_SA103;
+  if (country === 'CA') return CA_T2125;
+  return null;
 }
 
 /** Is `key` a line on this country's return, for a category of this kind? The estimated-tax marker is allowed too. */

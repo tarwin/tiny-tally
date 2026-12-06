@@ -6,6 +6,8 @@ import { summarise } from './entries';
 import { booksProfile, getSettings, metaValue, updateSettings } from './settings';
 import { TAXABLE_CODES, basLabelsFor, isTaxableCode, nzBoxesFor, type TaxCode } from '../src/shared/tax';
 import { gstSplit, gstinState } from '../src/shared/india';
+import { buildGstr1, type Gstr1DocInput } from '../src/shared/gstr1';
+import { incomeYearRange } from '../src/shared/incomeYear';
 import {
   rulesFor,
   adjustmentGst,
@@ -26,6 +28,9 @@ import { incomeReturnFor } from '../src/shared/incomeReturnLines';
 import { incomeYearOf } from '../src/shared/incomeYear';
 import { auTaxYear } from '../src/shared/auTaxYears';
 import { nzTaxYear } from '../src/shared/nzTaxYears';
+import { ukSimplifiedWfh } from '../src/shared/ukTaxYears';
+import { caDefaultQuickRatePpm, caTaxYear } from '../src/shared/caTaxYears';
+import { distanceUnit } from '../src/shared/carRates';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 type Basis = 'cash' | 'accrual';
@@ -524,7 +529,9 @@ export function incomeReturnReport(p: { from: string; to: string; basis: Basis }
   let carTotal = 0;
   if (car.method === 'rate') {
     carTotal = Math.round(car.claim.deduction * yearShare);
-    if (carTotal) add(ret.carKey, carTotal, undefined, `${(car.claim.claimedTenths / 10).toLocaleString('en')} km at the ${settings.country === 'AU' ? 'cents per km' : 'kilometre'} rate${car.claim.capped ? ' (the 5,000 km most)' : ''}`);
+    const unit = distanceUnit(settings.country) === 'mi' ? 'miles' : 'km';
+    const rateLabel = settings.country === 'AU' ? 'cents per km' : settings.country === 'GB' ? 'HMRC mileage' : 'kilometre';
+    if (carTotal) add(ret.carKey, carTotal, undefined, `${(car.claim.claimedTenths / 10).toLocaleString('en')} ${unit} at the ${rateLabel} rate${car.claim.capped ? ' (the 5,000 km most)' : ''}`);
   } else if (carCosts) {
     carTotal = Math.round((carCosts * pct) / 100);
     add(ret.carKey, carTotal, undefined, car.businessPct == null ? 'All of it: no business share set' : `${pct}% business use of ${carCats.map((c) => c.name).join(', ')}`);
@@ -543,6 +550,14 @@ export function incomeReturnReport(p: { from: string; to: string; basis: Basis }
     const share = inputs.homeOfficeArea / inputs.homeArea;
     homeOffice = Math.round((inputs.homeOfficeArea * rules.homeOfficePerSqm + (inputs.premisesCosts ?? 0) * share) * yearShare);
     homeNote = `Home office: ${inputs.homeOfficeArea} m² of ${inputs.homeArea} m² (${Math.round(share * 1000) / 10}%), square metre rate`;
+  } else if (settings.country === 'GB' && inputs.homeOfficeHours) {
+    const wfh = ukSimplifiedWfh(inputs.homeOfficeHours, year);
+    homeOffice = Math.round(wfh.deduction * yearShare);
+    if (homeOffice) homeNote = `Working from home: simplified flat rate (£${(wfh.monthlyPence / 100).toFixed(0)}/month)`;
+  } else if (settings.country === 'CA' && inputs.homeOfficeArea && inputs.homeArea && inputs.premisesCosts) {
+    const share = inputs.homeOfficeArea / inputs.homeArea;
+    homeOffice = Math.round(inputs.premisesCosts * share * yearShare);
+    homeNote = `Business-use-of-home: ${Math.round(share * 1000) / 10}% of premises costs`;
   }
   if (homeOffice) add(ret.homeOfficeKey, homeOffice, undefined, homeNote);
 
@@ -607,9 +622,9 @@ export function nzGstReport(p: { from: string; to: string; basis: Basis }) {
 /**
  * India: the summary behind GSTR-1 and GSTR-3B. GST falls due when the invoice
  * is issued for services, so this always reads the accrual ledger, whatever the
- * basis. A sale's tax is CGST and SGST in half each within the home state, and
- * IGST otherwise. Credits on purchases aren't split by head: bills and expenses
- * don't record a place of supply.
+ * basis. Both sales and purchases split into CGST+SGST (intra-state) or IGST
+ * (inter-state / imports) using place of supply or the contact's state/GSTIN.
+ * Reverse-charge purchases ('RC') self-assess GST into Table 3.1(d) and Table 4(A)(3).
  */
 export function inGstReport(p: { from: string; to: string }) {
   range(p.from, p.to);
@@ -617,17 +632,24 @@ export function inGstReport(p: { from: string; to: string }) {
   const home = settings.homeState || gstinState(settings.taxId);
   const rows = all<any>(getBooks().db,
     `SELECT l.entry_id AS entryId, l.invoice_id AS invoiceId, l.date, l.kind, l.gross, l.tax, l.tax_code AS taxCode,
-            l.memo, c.name AS categoryName, ct.name AS contactName, i.place_of_supply AS place
+            l.memo, c.name AS categoryName, ct.name AS contactName,
+            i.place_of_supply AS place, ct.state AS contactState, ct.tin AS contactTin, ct.country AS contactCountry,
+            e.tax_rate_ppm AS entryRate
      FROM ledger_accrual l
      LEFT JOIN categories c ON c.id = l.category_id
      LEFT JOIN contacts ct ON ct.id = l.contact_id
      LEFT JOIN invoices i ON i.id = l.invoice_id
+     LEFT JOIN entries e ON e.id = l.entry_id
      WHERE l.date BETWEEN ? AND ?
      ORDER BY l.date, l.entry_id`, p.from, p.to);
-  const figures: ReturnFigures = { taxable: 0, zero: 0, exempt: 0, igst: 0, cgst: 0, sgst: 0, purchases: 0, itc: 0 };
+  const figures: ReturnFigures = {
+    taxable: 0, zero: 0, exempt: 0, igst: 0, cgst: 0, sgst: 0,
+    purchases: 0, itc: 0, itcIgst: 0, itcCgst: 0, itcSgst: 0, rcmTax: 0,
+  };
   const detail = [];
   let untagged = 0;
   let local = 0;
+  let localItc = 0;
   for (const r of rows) {
     if (!r.taxCode) {
       untagged++;
@@ -637,10 +659,27 @@ export function inGstReport(p: { from: string; to: string }) {
     if (r.taxCode === 'NTR') continue;
     let label: string;
     if (r.kind === 'expense') {
+      const supplierState = r.place || r.contactState || gstinState(r.contactTin);
+      const isForeign = r.contactCountry && r.contactCountry !== 'IN';
+      const isIntra = !isForeign && (!supplierState || gstSplit(supplierState, home) === 'intra');
+      if (r.taxCode === 'RC') {
+        const rate = r.entryRate ?? settings.taxRatePpm;
+        const rcTax = Math.round((net * rate) / 1_000_000);
+        label = 'RCM';
+        figures.purchases += net;
+        figures.rcmTax += rcTax;
+        figures.itc += rcTax;
+        if (isIntra) localItc += rcTax;
+        else figures.itcIgst += rcTax;
+        detail.push({ ...r, tax: rcTax, labels: ['RCM', 'Credits'] });
+        continue;
+      }
       if (r.taxCode !== 'GST') continue;
       label = 'Credits';
       figures.purchases += net;
       figures.itc += r.tax;
+      if (isIntra) localItc += r.tax;
+      else figures.itcIgst += r.tax;
     } else if (r.taxCode === 'ZER') {
       label = 'Zero-rated';
       figures.zero += net;
@@ -659,17 +698,131 @@ export function inGstReport(p: { from: string; to: string }) {
   // Split once, on the total: income without an invoice can leave an odd paisa.
   figures.cgst = Math.round(local / 2);
   figures.sgst = local - figures.cgst;
+  figures.itcCgst = Math.round(localItc / 2);
+  figures.itcSgst = localItc - figures.itcCgst;
   return { figures, detail, untagged, context: null, byRate: gstByRate(p.from, p.to, settings.taxRatePpm) };
 }
 
+/** India: structured GSTR-1 tables and GST Offline Tool JSON for a return period. */
+export function gstr1Report(p: { from: string; to: string }) {
+  range(p.from, p.to);
+  const { db } = getBooks();
+  const settings = getSettings();
+  const homeState = settings.homeState || gstinState(settings.taxId);
+  const invRows = all<any>(db,
+    `SELECT i.id, i.doc_type AS docType, i.number, i.issue_date AS date, i.total,
+            i.place_of_supply AS place, i.export_mode AS exportMode,
+            ct.name AS customerName, ct.tin AS customerGstin,
+            src.number AS origNumber, src.issue_date AS origDate
+     FROM invoices i
+     LEFT JOIN contacts ct ON ct.id = i.contact_id
+     LEFT JOIN invoices src ON src.id = i.source_id
+     WHERE i.status = 'sent' AND i.doc_type IN ('invoice', 'credit')
+       AND i.issue_date BETWEEN ? AND ?
+     ORDER BY i.issue_date, i.id`, p.from, p.to);
+  const docs: Gstr1DocInput[] = invRows.map((inv) => {
+    const lines = all<any>(db,
+      `SELECT hsn, qty_milli AS qtyMilli, COALESCE(tax_rate_ppm, ?) AS ratePpm, net AS taxable, tax, tax_code AS taxCode
+       FROM invoice_lines WHERE invoice_id = ? ORDER BY sort, id`,
+      settings.taxRatePpm, inv.id);
+    return {
+      docType: inv.docType,
+      number: inv.number,
+      date: inv.date,
+      total: inv.total,
+      place: inv.place,
+      customerGstin: inv.customerGstin,
+      customerName: inv.customerName ?? '',
+      exportMode: inv.exportMode,
+      origNumber: inv.origNumber,
+      origDate: inv.origDate,
+      lines,
+    };
+  });
+  const fp = `${p.to.slice(5, 7)}${p.to.slice(0, 4)}`;
+  return buildGstr1({ gstin: settings.taxId, fp, homeState, docs });
+}
+
+/** India: TDS deducted by clients (client-wht holding account) for Form 26AS / AIS reconciliation. */
+export function inTdsReport(p: { from: string; to: string }) {
+  range(p.from, p.to);
+  const { db } = getBooks();
+  const rows = all<any>(db,
+    `SELECT e.id, e.date, e.amount, e.memo, e.invoice_id AS invoiceId,
+            i.number AS invoiceNumber, i.net AS invoiceSubtotal, i.total AS invoiceTotal,
+            ct.id AS contactId, COALESCE(ct.name, 'Unknown client') AS contactName, ct.tin AS gstin
+     FROM entries e
+     JOIN accounts a ON a.id = e.account_id AND a.holds = 'client-wht'
+     LEFT JOIN invoices i ON i.id = e.invoice_id
+     LEFT JOIN contacts ct ON ct.id = COALESCE(e.contact_id, i.contact_id)
+     WHERE e.date BETWEEN ? AND ?
+     ORDER BY e.date, e.id`, p.from, p.to);
+  const byClient = new Map<string, { contactId: number | null; contactName: string; gstin: string | null; count: number; tdsTotal: number; invoiceTotal: number }>();
+  let total = 0;
+  for (const r of rows) {
+    total += r.amount;
+    const key = r.contactId ? String(r.contactId) : r.contactName;
+    const cur = byClient.get(key) ?? { contactId: r.contactId, contactName: r.contactName, gstin: r.gstin, count: 0, tdsTotal: 0, invoiceTotal: 0 };
+    cur.count++;
+    cur.tdsTotal += r.amount;
+    cur.invoiceTotal += r.invoiceTotal ?? 0;
+    byClient.set(key, cur);
+  }
+  return {
+    from: p.from,
+    to: p.to,
+    total,
+    byClient: [...byClient.values()].sort((a, b) => b.tdsTotal - a.tdsTotal),
+    entries: rows,
+  };
+}
+
+/** India: Section 44ADA presumptive taxation summary (50% profit for specified professionals). */
+export function in44adaReport(p: { year: number }) {
+  const { from, to } = incomeYearRange(p.year, '04-01');
+  const cash = profitAndLoss({ from, to, basis: 'cash' });
+  const accrual = profitAndLoss({ from, to, basis: 'accrual' });
+  const grossReceipts = accrual.totals.income;
+  const cashReceipts = cash.totals.income;
+  const actualProfit = accrual.totals.net;
+  const presumptiveProfit = Math.round(grossReceipts * 0.5);
+  // Limits in paise: Rs 50 lakh standard, Rs 75 lakh when cash receipts <= 5% of total receipts.
+  const limitStandard = 500_000_000;
+  const limitDigital = 750_000_000;
+  const fyStartYear = Number(from.slice(0, 4));
+  return {
+    year: p.year,
+    from,
+    to,
+    grossReceipts,
+    cashReceipts,
+    actualProfit,
+    presumptiveProfit,
+    limitStandard,
+    limitDigital,
+    eligibleStandard: grossReceipts <= limitStandard,
+    eligibleDigital: grossReceipts <= limitDigital,
+    advanceTaxDates: [
+      { label: 'Q1 (15% cumulative)', due: `${fyStartYear}-06-15`, pct: 15 },
+      { label: 'Q2 (45% cumulative)', due: `${fyStartYear}-09-15`, pct: 45 },
+      { label: 'Q3 (75% cumulative)', due: `${fyStartYear}-12-15`, pct: 75 },
+      { label: 'Q4 / 44ADA single instalment (100%)', due: `${fyStartYear + 1}-03-15`, pct: 100 },
+    ],
+  };
+}
+
 /**
- * Canada: the lines of the GST/HST return. Tax is reported on paid and unpaid
- * invoices alike, so this always reads the accrual ledger.
+ * Canada: the lines of the GST/HST return (accrual basis, RC4022).
+ * Excludes provincial sales tax (BC/SK PST, MB RST, QC QST) from federal Lines 103/106
+ * and reports provincial totals separately when provincial tax tracking is enabled.
+ * Supports optional CRA Quick Method remittance calculation.
  */
 export function caGstReport(p: { from: string; to: string }) {
   range(p.from, p.to);
+  const { db } = getBooks();
+  const settings = getSettings();
   const rows = taxLedgerRows('ledger_accrual', p.from, p.to);
-  const figures: ReturnFigures = { '101': 0, '103': 0, '106': 0, purchases: 0 };
+  const figures: ReturnFigures = { '101': 0, '103': 0, '106': 0, purchases: 0, provCollected: 0, provCredits: 0 };
   const detail = [];
   let untagged = 0;
   for (const r of rows) {
@@ -689,7 +842,106 @@ export function caGstReport(p: { from: string; to: string }) {
       detail.push({ ...r, labels: ['106'] });
     }
   }
-  return { figures, detail, untagged, context: null, byRate: gstByRate(p.from, p.to, getSettings().taxRatePpm) };
+  // Subtract provincial tax component from federal 103/106 and report separately.
+  const docProv = all<{ kind: string; amt: number }>(db,
+    `SELECT CASE i.doc_type WHEN 'bill' THEN 'expense' ELSE 'income' END AS kind,
+            SUM(CASE i.doc_type WHEN 'credit' THEN -t.claimable_amount ELSE t.claimable_amount END) AS amt
+     FROM doc_line_taxes t
+     JOIN invoice_lines l ON l.id = t.line_id
+     JOIN invoices i ON i.id = l.invoice_id
+     WHERE t.agency = 'provincial' AND i.status = 'sent' AND i.doc_type IN ('invoice', 'bill', 'credit')
+       AND i.issue_date BETWEEN ? AND ?
+     GROUP BY kind`, p.from, p.to);
+  const entryProv = all<{ kind: string; amt: number }>(db,
+    `SELECT COALESCE(c.kind, e.kind) AS kind,
+            SUM(CASE WHEN c.kind <> e.kind THEN -t.claimable_amount ELSE t.claimable_amount END) AS amt
+     FROM entry_line_taxes t
+     JOIN entries e ON e.id = t.entry_id
+     LEFT JOIN entry_splits s ON s.id = t.split_id
+     LEFT JOIN categories c ON c.id = COALESCE(s.category_id, e.category_id)
+     WHERE t.agency = 'provincial' AND e.date BETWEEN ? AND ?
+     GROUP BY COALESCE(c.kind, e.kind)`, p.from, p.to);
+  for (const r of [...docProv, ...entryProv]) {
+    if (r.kind === 'income') {
+      figures['103'] -= r.amt;
+      figures.provCollected += r.amt;
+    } else {
+      figures['106'] -= r.amt;
+      figures.provCredits += r.amt;
+    }
+  }
+  if (settings.caQuickMethod) {
+    const ratePpm = settings.caQuickRatePpm || caDefaultQuickRatePpm(settings.homeState);
+    const grossTaxable = figures['101'] + figures['103'];
+    const cap = caTaxYear(Number(p.to.slice(0, 4))).rules.quickCreditCap;
+    figures.quickMethod = 1;
+    figures.quickRemittance = Math.round((grossTaxable * ratePpm) / 1_000_000);
+    figures.quickCredit = Math.round(Math.min(Math.max(0, grossTaxable), cap) * 0.01);
+  }
+  return { figures, detail, untagged, context: null, byRate: gstByRate(p.from, p.to, settings.taxRatePpm) };
+}
+
+/** Canada: T4A contractor payments (Box 048, fees for services >= $500 in the calendar year). */
+export function t4aReport(p: { year: number }) {
+  const from = `${p.year}-01-01`;
+  const to = `${p.year}-12-31`;
+  const { db } = getBooks();
+  const threshold = caTaxYear(p.year).rules.t4aThreshold;
+  const rows = all<any>(db,
+    `SELECT ct.id, ct.name, ct.legal_name AS legalName, ct.tin, ct.address, ct.email, ct.is_1099 AS flagged,
+            SUM(l.gross) AS gross, SUM(l.tax) AS tax, COUNT(*) AS payments
+     FROM ledger_cash l
+     JOIN contacts ct ON ct.id = l.contact_id
+     LEFT JOIN categories c ON c.id = l.category_id
+     WHERE l.kind = 'expense' AND l.date BETWEEN ? AND ? AND COALESCE(c.class, 'pnl') = 'pnl'
+     GROUP BY ct.id
+     ORDER BY gross DESC`, from, to);
+  const payees = rows
+    .filter((r) => r.flagged)
+    .map((r) => {
+      const missing: string[] = [];
+      if (!r.tin) missing.push('SIN or Business Number');
+      if (!r.address) missing.push('address');
+      return {
+        id: r.id,
+        name: r.name,
+        legalName: r.legalName,
+        tin: r.tin,
+        address: r.address,
+        email: r.email,
+        gross: r.gross,
+        tax: r.tax,
+        net: r.gross - r.tax,
+        payments: r.payments,
+        overThreshold: r.gross >= threshold,
+        missing,
+      };
+    });
+  // Suggest unflagged vendors paid in contractor categories over the threshold.
+  const contractorVendors = new Set(
+    all<{ id: number }>(db,
+      `SELECT DISTINCT l.contact_id AS id FROM ledger_cash l
+       JOIN categories c ON c.id = l.category_id
+       WHERE l.kind = 'expense' AND l.date BETWEEN ? AND ? AND l.contact_id IS NOT NULL
+         AND (c.report_line = 'ca-subcontracts' OR lower(c.name) LIKE '%contract%' OR lower(c.name) LIKE '%subcontract%')`, from, to)
+      .map((r) => r.id),
+  );
+  const suggested = rows
+    .filter((r) => !r.flagged && contractorVendors.has(r.id) && r.gross >= threshold)
+    .map((r) => ({ id: r.id, name: r.name, gross: r.gross, payments: r.payments }));
+  return {
+    year: p.year,
+    from,
+    to,
+    threshold,
+    payees,
+    suggested,
+    totals: {
+      gross: payees.reduce((s, r) => s + r.gross, 0),
+      tax: payees.reduce((s, r) => s + r.tax, 0),
+      net: payees.reduce((s, r) => s + r.net, 0),
+    },
+  };
 }
 
 /**
@@ -699,6 +951,7 @@ export function caGstReport(p: { from: string; to: string }) {
  */
 export function ukVatReport(p: { from: string; to: string; basis: Basis }) {
   range(p.from, p.to);
+  const settings = getSettings();
   const rows = taxLedgerRows(p.basis === 'accrual' ? 'ledger_accrual' : 'ledger_cash', p.from, p.to);
   const figures: ReturnFigures = { '1': 0, '4': 0, '6': 0, '7': 0 };
   const detail = [];
@@ -710,13 +963,137 @@ export function ukVatReport(p: { from: string; to: string; basis: Basis }) {
     }
     if (r.taxCode === 'NTR') continue;
     const net = r.gross - r.tax;
+    // Overseas B2B reverse-charge purchase (HMRC Notice 700/12):
+    // self-assess standard-rate VAT into both Box 1 and Box 4, and add net to both Box 6 and Box 7.
+    if (r.kind === 'expense' && r.taxCode === 'RC') {
+      const rcVat = Math.round((net * settings.taxRatePpm) / 1_000_000);
+      figures['1'] += rcVat;
+      figures['4'] += rcVat;
+      figures['6'] += net;
+      figures['7'] += net;
+      detail.push({ ...r, tax: rcVat, labels: ['1', '4', '6', '7'] });
+      continue;
+    }
     const [taxBox, valueBox] = r.kind === 'income' ? ['1', '6'] : ['4', '7'];
     figures[taxBox] += r.tax;
     figures[valueBox] += net;
     detail.push({ ...r, labels: r.tax ? [taxBox, valueBox] : [valueBox] });
   }
-  // By rate reads documents by their date, so it only lines up with the boxes on accrual.
-  return { figures, detail, untagged, context: null, byRate: p.basis === 'accrual' ? gstByRate(p.from, p.to, getSettings().taxRatePpm) : [] };
+  return { figures, detail, untagged, context: null, byRate: gstByRate(p.from, p.to, settings.taxRatePpm, p.basis) };
+}
+
+/** Singapore: IRAS GST Form F5 (accrual basis, 9% standard rate). */
+export function sgGstReport(p: { from: string; to: string }) {
+  range(p.from, p.to);
+  const rows = taxLedgerRows('ledger_accrual', p.from, p.to);
+  const figures: ReturnFigures = { '1': 0, '2': 0, '3': 0, '5': 0, '6': 0, '7': 0 };
+  const detail = [];
+  let untagged = 0;
+  for (const r of rows) {
+    if (!r.taxCode) {
+      untagged++;
+      continue;
+    }
+    if (r.taxCode === 'NTR' || r.taxCode === 'OOS') continue;
+    const net = r.gross - r.tax;
+    if (r.kind === 'income') {
+      if (r.taxCode === 'ZER') {
+        figures['2'] += net;
+        detail.push({ ...r, labels: ['2'] });
+      } else if (r.taxCode === 'EXE') {
+        figures['3'] += net;
+        detail.push({ ...r, labels: ['3'] });
+      } else {
+        figures['1'] += net;
+        figures['6'] += r.tax;
+        detail.push({ ...r, labels: r.tax ? ['1', '6'] : ['1'] });
+      }
+    } else if (r.taxCode === 'GST' || r.taxCode === 'ZER') {
+      figures['5'] += net;
+      figures['7'] += r.tax;
+      detail.push({ ...r, labels: r.tax ? ['5', '7'] : ['5'] });
+    }
+  }
+  return { figures, detail, untagged, context: null };
+}
+
+/**
+ * Ireland: Revenue VAT3 return (cash or accrual basis).
+ * Tracks EU B2B reverse-charge purchases ('RC': self-assessed standard-rate VAT
+ * in both T1 and T2, net in ES2) and EU B2B reverse-charge sales ('RCS': net in ES1 for VIES).
+ */
+export function ieVatReport(p: { from: string; to: string; basis: Basis }) {
+  range(p.from, p.to);
+  const settings = getSettings();
+  const rows = taxLedgerRows(p.basis === 'accrual' ? 'ledger_accrual' : 'ledger_cash', p.from, p.to);
+  const figures: ReturnFigures = { T1: 0, T2: 0, ES1: 0, ES2: 0 };
+  const detail = [];
+  let untagged = 0;
+  for (const r of rows) {
+    if (!r.taxCode) {
+      untagged++;
+      continue;
+    }
+    if (r.taxCode === 'NTR') continue;
+    const net = r.gross - r.tax;
+    if (r.kind === 'expense' && r.taxCode === 'RC') {
+      const rcVat = Math.round((net * settings.taxRatePpm) / 1_000_000);
+      figures.T1 += rcVat;
+      figures.T2 += rcVat;
+      figures.ES2 += net;
+      detail.push({ ...r, tax: rcVat, labels: ['T1', 'T2', 'ES2'] });
+      continue;
+    }
+    if (r.kind === 'income' && r.taxCode === 'RCS') {
+      figures.ES1 += net;
+      detail.push({ ...r, labels: ['ES1'] });
+      continue;
+    }
+    if (r.kind === 'income') {
+      if (r.tax) {
+        figures.T1 += r.tax;
+        detail.push({ ...r, labels: ['T1'] });
+      }
+    } else if (r.tax) {
+      figures.T2 += r.tax;
+      detail.push({ ...r, labels: ['T2'] });
+    }
+  }
+  return { figures, detail, untagged, context: null, byRate: gstByRate(p.from, p.to, settings.taxRatePpm, p.basis) };
+}
+
+/** South Africa: SARS VAT201 return (15% VAT, invoice or payments basis). */
+export function zaVatReport(p: { from: string; to: string; basis: Basis }) {
+  range(p.from, p.to);
+  const rows = taxLedgerRows(p.basis === 'accrual' ? 'ledger_accrual' : 'ledger_cash', p.from, p.to);
+  const figures: ReturnFigures = { '1': 0, '2': 0, '3': 0, '4': 0, '14': 0, '15': 0 };
+  const detail = [];
+  let untagged = 0;
+  for (const r of rows) {
+    if (!r.taxCode) {
+      untagged++;
+      continue;
+    }
+    if (r.taxCode === 'NTR') continue;
+    if (r.kind === 'income') {
+      if (r.taxCode === 'ZER') {
+        figures['2'] += r.gross;
+        detail.push({ ...r, labels: ['2'] });
+      } else if (r.taxCode === 'EXE' || r.taxCode === 'OOS') {
+        figures['3'] += r.gross;
+        detail.push({ ...r, labels: ['3'] });
+      } else {
+        figures['1'] += r.gross;
+        figures['4'] += r.tax;
+        detail.push({ ...r, labels: ['1'] });
+      }
+    } else if (r.tax) {
+      const box = r.taxCode === 'CAP' ? '14' : '15';
+      figures[box] += r.tax;
+      detail.push({ ...r, labels: [box] });
+    }
+  }
+  return { figures, detail, untagged, context: null };
 }
 
 /** Generic / Other country tax summary for a period, on the chosen basis. */
@@ -765,8 +1142,24 @@ function taxLedgerRows(view: 'ledger_accrual' | 'ledger_cash', from: string, to:
 }
 
 /** Taxable sales and purchases at each rate: for GSTR-1's rate-wise tables, and to check a return by eye. */
-function gstByRate(from: string, to: string, booksRate: number) {
+function gstByRate(from: string, to: string, booksRate: number, basis: Basis = 'accrual') {
   const taxableList = TAXABLE_CODES.map((c) => `'${c}'`).join(',');
+  const docQuery = basis === 'accrual'
+    ? `SELECT d.kind, COALESCE(l.tax_rate_ppm, i.tax_rate_ppm, ?1) AS rate, d.sign * d.net AS net, d.sign * d.tax AS tax
+       FROM doc_lines d JOIN invoice_lines l ON l.id = d.line_id JOIN invoices i ON i.id = d.invoice_id
+       WHERE d.doc_status = 'sent' AND d.tax_code IN (${taxableList}) AND d.issue_date BETWEEN ?2 AND ?3`
+    : `SELECT d.kind, COALESCE(l.tax_rate_ppm, i.tax_rate_ppm, ?1) AS rate,
+              d.sign * ((CAST(ROUND(1.0 * e.amount * d.cum_gross / d.doc_total) AS INTEGER)
+                       - CAST(ROUND(1.0 * e.amount * (d.cum_gross - d.net - d.tax) / d.doc_total) AS INTEGER))
+                      - (CAST(ROUND(1.0 * e.amount * d.cum_tax / d.doc_total) AS INTEGER)
+                       - CAST(ROUND(1.0 * e.amount * (d.cum_tax - d.tax) / d.doc_total) AS INTEGER))) AS net,
+              d.sign * (CAST(ROUND(1.0 * e.amount * d.cum_tax / d.doc_total) AS INTEGER)
+                      - CAST(ROUND(1.0 * e.amount * (d.cum_tax - d.tax) / d.doc_total) AS INTEGER)) AS tax
+       FROM entries e
+       JOIN doc_lines d ON d.invoice_id = e.invoice_id
+       JOIN invoice_lines l ON l.id = d.line_id
+       JOIN invoices i ON i.id = d.invoice_id
+       WHERE d.doc_total > 0 AND d.tax_code IN (${taxableList}) AND e.date BETWEEN ?2 AND ?3`;
   const rows = all<{ kind: string; ratePpm: number; net: number; tax: number }>(getBooks().db,
     `SELECT kind, rate AS ratePpm, SUM(net) AS net, SUM(tax) AS tax FROM (
        -- A refund counts against its category's side.
@@ -776,9 +1169,7 @@ function gstByRate(from: string, to: string, booksRate: number) {
        FROM entry_lines e LEFT JOIN categories c ON c.id = e.category_id
        WHERE e.tax_code IN (${taxableList}) AND e.date BETWEEN ?2 AND ?3
        UNION ALL
-       SELECT d.kind, COALESCE(l.tax_rate_ppm, i.tax_rate_ppm, ?1), d.sign * d.net, d.sign * d.tax
-       FROM doc_lines d JOIN invoice_lines l ON l.id = d.line_id JOIN invoices i ON i.id = d.invoice_id
-       WHERE d.doc_status = 'sent' AND d.tax_code IN (${taxableList}) AND d.issue_date BETWEEN ?2 AND ?3
+       ${docQuery}
      ) GROUP BY kind, rate`, booksRate, from, to);
   const out = new Map<number, { ratePpm: number; sales: number; salesTax: number; purchases: number; credit: number }>();
   for (const r of rows) {
@@ -826,6 +1217,24 @@ export function taxReturnReport(p: { from: string; to: string; basis: Basis }) {
   if (kind === 'in-gst') return { kind, ...inGstReport(p) };
   if (kind === 'ca-gst') return { kind, ...caGstReport(p) };
   if (kind === 'uk-vat') return { kind, ...ukVatReport(p) };
+  if (kind === 'sg-gst') return { kind, ...sgGstReport(p) };
+  if (kind === 'ie-vat') return { kind, ...ieVatReport(p) };
+  if (kind === 'za-vat') return { kind, ...zaVatReport(p) };
+  if (kind === 'us-sales-tax') {
+    const r = salesTaxReport(p);
+    return {
+      kind,
+      figures: {
+        totalSales: r.totals.totalSales,
+        taxableSales: r.totals.taxableSales,
+        nonTaxableSales: r.totals.nonTaxableSales,
+        taxCollected: r.totals.taxCollected,
+      } as ReturnFigures,
+      detail: r.detail.map((d) => ({ ...d, kind: 'income' as const, labels: [d.taxCode] })),
+      untagged: r.untagged,
+      context: null,
+    };
+  }
   if (kind === 'generic-tax') return { kind, ...genericTaxReport(p) };
   return { kind, ...nzGstReport(p) };
 }

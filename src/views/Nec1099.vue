@@ -6,7 +6,7 @@
 // print from here on plain paper.
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Banner, Card, CardSection, DataTable, Page, SegmentedControl, Select, type DataTableColumnType } from '@octans/ui';
+import { Banner, Card, CardSection, DataTable, Page, SegmentedControl, Select, toast, type DataTableColumnType } from '@octans/ui';
 import { api, type Nec1099Payee, type Nec1099Report } from '../lib/api';
 import { csvMoney, saveCsv } from '../lib/csv';
 import { formatDay } from '../lib/dates';
@@ -14,6 +14,7 @@ import { onBooksChanged } from '../lib/live';
 import { formatMoney } from '../lib/money';
 import { printElement } from '../lib/print';
 import { session } from '../lib/session';
+import { buildIris1099Csv } from '../shared/iris1099';
 import { US_STATE_MAP } from '../shared/usStates';
 import Nec1099CopyB from '../components/Nec1099CopyB.vue';
 
@@ -90,6 +91,26 @@ function exportCsv() {
   ]);
 }
 
+async function exportIris() {
+  const r = report.value;
+  if (!r) return;
+  const { rows, warnings } = buildIris1099Csv({
+    year: r.year,
+    payer: {
+      name: r.payer.name,
+      tin: r.payer.tin,
+      address: business.value?.address,
+      phone: business.value?.phone,
+    },
+    payees: r.payees,
+    money: (c) => csvMoney(c),
+  });
+  await saveCsv(`1099-NEC IRIS ${r.year}`, rows);
+  if (warnings.length) {
+    toast({ title: 'Check before uploading to IRIS', content: warnings[0], tone: 'warning' });
+  }
+}
+
 function status(p: Nec1099Payee) {
   if (!p.needsForm) return { text: `Under ${money(report.value!.threshold)}`, tone: 'subdued' };
   if (p.missing.length) return { text: `Needs a 1099 · no ${p.missing.join(' or ')}`, tone: 'negative' };
@@ -102,8 +123,11 @@ function status(p: Nec1099Payee) {
     title="1099-NEC"
     :breadcrumbs="[{ label: 'Reports', onAction: () => router.push('/reports') }]"
     size="fullWidth"
-    :primary-action="{ label: 'Export CSV', icon: 'mdi:file-delimited-outline', onAction: exportCsv }"
-    :secondary-actions="[{ label: 'Print / Save PDF', icon: 'mdi:printer-outline', onAction: () => printElement(view === 'copies' ? copiesSheet : sheet) }]"
+    :primary-action="{ label: 'Export for IRS IRIS', icon: 'mdi:file-upload-outline', onAction: exportIris }"
+    :secondary-actions="[
+      { label: 'Export CSV', icon: 'mdi:file-delimited-outline', onAction: exportCsv },
+      { label: 'Print / Save PDF', icon: 'mdi:printer-outline', onAction: () => printElement(view === 'copies' ? copiesSheet : sheet) },
+    ]"
   >
     <div class="Controls">
       <Select v-model="year" label="Tax year" :options="yearOptions" />

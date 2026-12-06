@@ -247,7 +247,7 @@ test('the VAT return can be on the cash basis, for the Cash Accounting Scheme', 
   recordPayment({ invoiceId: id, date: '2026-06-20', amount: 120_000, accountId: account });
   const cash = ukVatReport({ from: '2026-06-01', to: '2026-06-30', basis: 'cash' });
   assert.equal(cash.figures['1'], 20_000);
-  assert.deepEqual(cash.byRate, [], 'by rate reads documents, so it would not match cash');
+  assert.deepEqual(cash.byRate, [{ ratePpm: 200_000, sales: 100_000, salesTax: 20_000, purchases: 0, credit: 0 }]);
 }));
 
 // ---- rules stay in their own countries ---------------------------------------------

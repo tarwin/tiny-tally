@@ -4,7 +4,7 @@ import { seedCategories, type CountryProfile } from '../countryTypes';
 export const CA_PROFILE: CountryProfile = {
   code: 'CA',
   name: 'Canada',
-  summary: "GST/HST at the rate for the customer's province, with return figures. No income tax tools, and PST and QST aren't tracked.",
+  summary: 'GST/HST by customer province, optional BC/SK/MB PST/RST and QC QST, Quick Method, Form T2125, CCA assets, and T4A contractors.',
   currency: 'CAD',
   // Sole proprietors generally keep a calendar year.
   fiscalYearStart: '01-01',
@@ -12,11 +12,11 @@ export const CA_PROFILE: CountryProfile = {
   paperSize: 'letter',
   distanceUnit: 'km',
   features: {
-    incomeReturn: null,
-    mileage: false,
-    assets: false,
+    incomeReturn: 'ca-t2125',
+    mileage: true,
+    assets: true,
     withholding: null,
-    contractorReport: null,
+    contractorReport: 't4a',
     estimatedTax: null,
   },
   subdivisions: {
@@ -26,7 +26,7 @@ export const CA_PROFILE: CountryProfile = {
     check: isCaProvince,
     homeHelp: (code) =>
       CA_OTHER_TAX[code]
-        ? `Tiny Tally tracks GST/HST only. ${CA_OTHER_TAX[code]} isn't tracked here, so keep it separately if you're registered for it.`
+        ? `Where the business is. You can also turn on ${CA_OTHER_TAX[code]} tracking below if registered in ${code}.`
         : 'Where the business is. Purchases start at this rate.',
   },
   taxId: { label: 'Business Number', placeholder: '123456789 RT 0001', check: businessNumberError },
@@ -91,5 +91,25 @@ export const CA_PROFILE: CountryProfile = {
     taxRefund: 'GST/HST Refund',
     // CRA limits ITCs on meals & entertainment to 50%.
     itcPcts: { 'Meals & Entertainment': 50 },
+    lines: {
+      Sales: 'ca-sales',
+      Services: 'ca-sales',
+      'Interest Income': 'ca-other-income',
+      'Other Income': 'ca-other-income',
+      'Advertising & Marketing': 'ca-advertising',
+      'Bank Fees': 'ca-interest',
+      Contractors: 'ca-subcontracts',
+      Equipment: 'ca-cca',
+      Insurance: 'ca-insurance',
+      'Meals & Entertainment': 'ca-meals',
+      'Office Supplies': 'ca-supplies',
+      'Professional Fees': 'ca-professional',
+      Rent: 'ca-rent',
+      'Software & Subscriptions': 'ca-telephone',
+      'Taxes & Licences': 'ca-taxes-licences',
+      Travel: 'ca-travel',
+      Utilities: 'ca-utilities',
+      'Uncategorised Expense': 'ca-other-expenses',
+    },
   }),
 };

@@ -44,6 +44,10 @@ export interface YearInputs {
   // ---- income tax instalments ----
   /** US: income tax to set aside, percent of profit after half the self-employment tax. NZ estimation: the same, of profit. */
   incomeTaxPct?: number;
+  /** US: optional 20% Qualified Business Income (Section 199A) deduction before federal income tax. */
+  qbiDeduction?: boolean;
+  /** US: optional state income tax rate, percent of profit after half the self-employment tax. */
+  stateTaxPct?: number;
   /** Last year's tax (US total tax; NZ residual income tax), cents. */
   priorYearTax?: number;
   /** NZ: residual income tax two years back, for when last year's return isn't filed yet. */
@@ -121,6 +125,8 @@ export function setYearInputs(p: { year: number; vehicle?: string | null } & { [
   if (has('homeArea')) now.homeArea = num(p.homeArea, 100_000, "the home's area");
   if (has('premisesCosts')) now.premisesCosts = num(p.premisesCosts, 1e12, 'the premises costs');
   if (has('incomeTaxPct')) now.incomeTaxPct = num(p.incomeTaxPct, 60, 'a percent between 0 and 60');
+  if (has('qbiDeduction')) now.qbiDeduction = !!p.qbiDeduction || undefined;
+  if (has('stateTaxPct')) now.stateTaxPct = num(p.stateTaxPct, 30, 'a state tax percent between 0 and 30');
   if (has('priorYearTax')) now.priorYearTax = num(p.priorYearTax, 1e12, "last year's tax");
   if (has('twoYearsAgoTax')) now.twoYearsAgoTax = num(p.twoYearsAgoTax, 1e12, 'the tax two years ago');
   if (has('priorYearHighIncome')) now.priorYearHighIncome = !!p.priorYearHighIncome || undefined;

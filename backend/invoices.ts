@@ -12,10 +12,10 @@
 import { all, getBooks, one, run } from './db';
 import { changedSince } from './entries';
 import { assertUnlocked, booksProfile, getSettings, updateSettings, type BooksSettings } from './settings';
-import { TAX_CODE_MAP, evenTax, lineRateOr, lineTotals, sumTotals, taxCodeOr, type TaxCode } from '../src/shared/tax';
+import { TAX_CODE_MAP, claimableTax, evenTax, lineRateOr, lineTotals, sumTotals, taxCodeOr, type TaxCode } from '../src/shared/tax';
 import { carryingValue, currencyDigits, foreignBalance, isCurrency, toBooks } from '../src/shared/currency';
 import { EXPORT_PLACE, gstNumberError, gstSplit, gstinState, isInState, placeFor } from '../src/shared/india';
-import { isCaProvince } from '../src/shared/canada';
+import { caProvTax, caTaxWord, isCaProvince } from '../src/shared/canada';
 import { countryProfile, defaultLineRate } from '../src/shared/countries';
 import { hasYearToken, resolvePrefix } from '../src/shared/numbering';
 import { normaliseLayout } from '../src/shared/templateLayout';
@@ -187,6 +187,15 @@ export function getInvoice(id: number) {
             c.name AS categoryName, l.tax_code AS taxCode, l.net, l.tax, l.hsn, l.tax_rate_ppm AS taxRatePpm, l.fc_net AS fcNet, l.fc_tax AS fcTax
      FROM invoice_lines l LEFT JOIN categories c ON c.id = l.category_id
      WHERE l.invoice_id = ? ORDER BY l.sort, l.id`, id);
+  const lineTaxRows = all<any>(db,
+    `SELECT t.line_id AS lineId, t.agency, t.name, t.rate_ppm AS ratePpm, t.tax_amount AS taxAmount, t.claimable_amount AS claimableAmount
+     FROM doc_line_taxes t JOIN invoice_lines l ON l.id = t.line_id
+     WHERE l.invoice_id = ? ORDER BY t.id`, id);
+  if (lineTaxRows.length) {
+    const byLine = new Map<number, any[]>();
+    for (const r of lineTaxRows) (byLine.get(r.lineId) ?? byLine.set(r.lineId, []).get(r.lineId)!).push(r);
+    for (const l of inv.lines) l.lineTaxes = byLine.get(l.id) ?? [];
+  }
   inv.payments = all(db,
     `SELECT e.id, e.date, e.amount, e.memo, e.account_id AS accountId, a.name AS accountName,
             COALESCE((SELECT SUM(CASE x.kind WHEN 'income' THEN x.amount ELSE -x.amount END) FROM entries x WHERE x.fx_of = e.id), 0) AS fxGain
@@ -341,8 +350,14 @@ export function saveInvoice(input: InvoiceInput) {
   // Canada: where it's supplied decides between GST and which HST rate.
   const canadaSale = settings.country === 'CA' && settings.taxEnabled && type !== 'bill';
   const placed = india || canadaSale;
-  const customer = placed ? one<any>(db, 'SELECT state, country FROM contacts WHERE id = ?', input.contactId) : null;
-  const place = placed ? clean(input.placeOfSupply) ?? placeFor(customer, settings.country) : null;
+  const contactMeta = placed || (settings.country === 'CA' && settings.provTaxEnabled)
+    ? one<any>(db, 'SELECT state, country FROM contacts WHERE id = ?', input.contactId)
+    : null;
+  const place = placed ? clean(input.placeOfSupply) ?? placeFor(contactMeta, settings.country) : null;
+  // Canada multi-component provincial tax (BC/SK PST, MB RST, QC QST) when enabled.
+  const caProv = settings.country === 'CA' && settings.taxEnabled && settings.provTaxEnabled
+    ? caProvTax(type === 'bill' ? (contactMeta?.state || settings.homeState) : place)
+    : null;
   if (place && place !== EXPORT_PLACE && !(canadaSale ? isCaProvince(place) : isInState(place))) throw new Error(canadaSale ? 'Choose the province.' : 'Choose the place of supply.');
   if (placed && type !== 'quote' && status === 'sent' && !place) {
     throw new Error(canadaSale
@@ -380,11 +395,44 @@ export function saveInvoice(input: InvoiceInput) {
     if (hsn && !/^\d{4,8}$/.test(hsn)) throw new Error(`Line ${i + 1}: an HSN or SAC code is 4 to 8 digits.`);
     // India, Canada and the UK tax per line. Everywhere else the document has one rate.
     const taxRatePpm = taxRules?.lineRates && taxCode && TAX_CODE_MAP[taxCode].taxable ? lineRateOr(taxRules, l.taxRatePpm, defaultLineRate(settings, place, input.issueDate)!) : null;
-    const t = lineTotals({ qtyMilli, unitPrice, taxCode }, !!input.pricesIncludeTax, settings.taxEnabled, taxRatePpm ?? rate.ppm, even && !foreign, itcPct);
-    if (!foreign) return { description: clean(l.description) ?? '', qtyMilli, unitPrice, categoryId, taxCode, hsn, taxRatePpm, ...t, fcNet: null as number | null, fcTax: null as number | null, sort: i };
+    type LineTaxComp = { agency: string; name: string; ratePpm: number; taxAmount: number; claimableAmount: number };
+    let lineTaxes: LineTaxComp[] = [];
+    let t: { net: number; tax: number; gross: number };
+    if (caProv && taxCode && TAX_CODE_MAP[taxCode].taxable && !foreign) {
+      const fedPpm = taxRatePpm ?? rate.ppm;
+      const provPpm = caProv.ratePpm;
+      const base = Math.round((qtyMilli * unitPrice) / 1000);
+      let baseNet: number;
+      let fedRaw: number;
+      let provRaw: number;
+      let gross: number;
+      if (input.pricesIncludeTax) {
+        gross = base;
+        baseNet = Math.round((gross * 1_000_000) / (1_000_000 + fedPpm + provPpm));
+        fedRaw = Math.round((baseNet * fedPpm) / 1_000_000);
+        provRaw = gross - baseNet - fedRaw;
+      } else {
+        baseNet = base;
+        fedRaw = Math.round((baseNet * fedPpm) / 1_000_000);
+        provRaw = Math.round((baseNet * provPpm) / 1_000_000);
+        gross = baseNet + fedRaw + provRaw;
+      }
+      const isPurchase = type === 'bill';
+      const fedClaim = isPurchase ? claimableTax(fedRaw, itcPct) : fedRaw;
+      const provClaim = isPurchase ? (caProv.claimable ? claimableTax(provRaw, itcPct) : 0) : provRaw;
+      const totalClaim = fedClaim + provClaim;
+      t = { net: gross - totalClaim, tax: totalClaim, gross };
+      lineTaxes = [
+        { agency: 'federal', name: caTaxWord(fedPpm), ratePpm: fedPpm, taxAmount: fedRaw, claimableAmount: fedClaim },
+        { agency: 'provincial', name: caProv.name, ratePpm: provPpm, taxAmount: provRaw, claimableAmount: provClaim },
+      ];
+    } else {
+      t = lineTotals({ qtyMilli, unitPrice, taxCode }, !!input.pricesIncludeTax, settings.taxEnabled, taxRatePpm ?? rate.ppm, even && !foreign, itcPct);
+    }
+    if (!foreign) return { description: clean(l.description) ?? '', qtyMilli, unitPrice, categoryId, taxCode, hsn, taxRatePpm, ...t, fcNet: null as number | null, fcTax: null as number | null, sort: i, lineTaxes };
     const net = inBooks(t.net);
     const tax = even ? evenTax(inBooks(t.tax)) : inBooks(t.tax);
-    return { description: clean(l.description) ?? '', qtyMilli, unitPrice, categoryId, taxCode, hsn, taxRatePpm, net, tax, gross: net + tax, fcNet: t.net as number | null, fcTax: t.tax as number | null, sort: i };
+    return { description: clean(l.description) ?? '', qtyMilli, unitPrice, categoryId, taxCode, hsn, taxRatePpm, net, tax, gross: net + tax, fcNet: t.net as number | null, fcTax: t.tax as number | null, sort: i, lineTaxes };
   });
   const totals = sumTotals(computed);
   if (totals.gross <= 0) throw new Error(`The ${word} total must be more than zero.`);
@@ -462,11 +510,17 @@ export function saveInvoice(input: InvoiceInput) {
         rate.id, usSale || india ? rate.ppm : null, foreign, fxRate, fcNet, fcTax, fcTotal, place, reverseCharge, exportMode, status,
         sourceId, typeof input.scheduleId === 'number' ? input.scheduleId : null)!.id;
     }
-    const ins = db.prepare(
-      `INSERT INTO invoice_lines (invoice_id, sort, description, qty_milli, unit_price, category_id, tax_code, net, tax, hsn, tax_rate_ppm, fc_net, fc_tax)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const l of computed) ins.run(id, l.sort, l.description, l.qtyMilli, l.unitPrice, l.categoryId, l.taxCode, l.net, l.tax, l.hsn, l.taxRatePpm, l.fcNet, l.fcTax);
-    ins.finalize();
+    for (const l of computed) {
+      const inserted = one<{ id: number }>(db,
+        `INSERT INTO invoice_lines (invoice_id, sort, description, qty_milli, unit_price, category_id, tax_code, net, tax, hsn, tax_rate_ppm, fc_net, fc_tax)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        id, l.sort, l.description, l.qtyMilli, l.unitPrice, l.categoryId, l.taxCode, l.net, l.tax, l.hsn, l.taxRatePpm, l.fcNet, l.fcTax)!;
+      for (const comp of l.lineTaxes) {
+        run(db,
+          `INSERT INTO doc_line_taxes (line_id, agency, name, rate_ppm, tax_amount, claimable_amount) VALUES (?, ?, ?, ?, ?, ?)`,
+          inserted.id, comp.agency, comp.name, comp.ratePpm, comp.taxAmount, comp.claimableAmount);
+      }
+    }
   })();
   return id!;
 }
