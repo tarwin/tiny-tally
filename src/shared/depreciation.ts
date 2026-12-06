@@ -59,7 +59,7 @@ export const METHODS: Record<Country, { value: Method; label: string; help: stri
     { value: 'sl', label: 'Straight line', help: 'Evenly over its life, half a year the first year.', needs: 'life' },
   ],
   GB: [
-    { value: 'aia', label: 'Annual Investment Allowance (100%)', help: 'Claim 100% of qualifying plant and machinery in year one (up to £1,000,000).' },
+    { value: 'aia', label: 'Annual Investment Allowance (100%)', help: 'Claim 100% of qualifying plant and machinery in year one (up to £1,000,000). Not cars: they go in a pool.' },
     { value: 'uk-main', label: 'Main pool (WDA)', help: '18% writing-down allowance a year, 14% from 2026/27; full write-off when pool drops under £1,000.' },
     { value: 'uk-special', label: 'Special rate pool (6% WDA)', help: '6% writing-down allowance (higher-emission cars, integral features).' },
   ],

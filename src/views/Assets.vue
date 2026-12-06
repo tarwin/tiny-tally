@@ -53,7 +53,7 @@ const words = computed(() => ({
   AU: { report: '/reports/income-tax-return', reportName: 'business schedule (P8, label M)', limitName: 'instant asset write-off', limitTile: 'Instant asset write-off' },
   NZ: { report: '/reports/income-tax-return', reportName: 'IR10 (box 13)', limitName: 'low-value asset limit', limitTile: 'Low-value assets' },
   US: { report: '/reports/schedule-c', reportName: 'Schedule C line 13 (Form 4562)', limitName: 'de minimis safe harbor', limitTile: 'De minimis safe harbor' },
-  GB: { report: '/reports/income-tax-return', reportName: 'SA103 (box 23)', limitName: 'small pools limit', limitTile: 'Small pools write-off' },
+  GB: { report: '/reports/income-tax-return', reportName: 'SA103 (box 57)', limitName: 'small pools limit', limitTile: 'Small pools write-off' },
   CA: { report: '/reports/income-tax-return', reportName: 'T2125 (line 9936)', limitName: 'Class 12 small tools limit', limitTile: 'Class 12 small tools' },
 }[country.value]));
 
@@ -145,8 +145,18 @@ function fromPurchase(p: AssetRegister['purchases'][number]) {
     cost: toInput(p.cost, books.value.currency),
     categoryId: p.categoryId,
     entryId: p.entryId,
-    method: (p.cost < limit ? methods.value[0].value : methods.value[1].value) as DepreciationMethod,
+    method: purchaseMethod(p.cost, limit),
   };
+}
+
+/** A sensible first guess for something bought, by country; the person can change it. */
+function purchaseMethod(cost: number, limit: number): DepreciationMethod {
+  // UK: the AIA takes 100% of almost anything (up to £1m a year), whatever it cost.
+  if (country.value === 'GB') return 'aia';
+  // Canada: tools under the limit are class 12; otherwise class 8, general equipment.
+  if (country.value === 'CA') return cost < limit ? 'cca12' : 'cca8';
+  // AU, NZ and US: written off at once under the limit, otherwise the usual method.
+  return (cost < limit ? methods.value[0].value : methods.value[1].value) as DepreciationMethod;
 }
 
 async function save() {
@@ -397,7 +407,8 @@ function exportCsv() {
             <TextField inputmode="decimal" v-model="form.cost" label="Cost" :prefix="books.currency" align="right" :help-text="registered ? `Before ${taxWord}` : undefined" />
             <TextField v-model="form.businessPct" label="Business use" suffix="%" />
           </FormLayoutGroup>
-          <Select v-model="form.method" label="Depreciation" :options="methodOptions" show-description />
+          <Select v-model="form.method" label="Depreciation" :options="methodOptions" show-description
+            :help-text="country === 'GB' ? 'The 40% first-year allowance (from January 2026) only helps once you’ve used the £1m AIA. Ask your accountant.' : undefined" />
           <TextField v-if="needs === 'life'" v-model="form.lifeYears" label="Effective life (years)" inputmode="decimal"
             :help-text="country === 'AU' ? 'From the ATO\'s effective life tables, e.g. computers 4, desks 10, cars 8.' : 'The recovery period, e.g. 5 or 7 years.'" />
           <TextField v-if="needs === 'rate'" v-model="form.ratePct" label="IRD rate" suffix="%" inputmode="decimal"
