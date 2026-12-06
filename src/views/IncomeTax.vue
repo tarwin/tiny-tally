@@ -31,7 +31,7 @@ const prov = ref<ProvisionalReport | null>(null);
 const report = computed(() => (au.value ? payg.value : prov.value));
 const loading = ref(false);
 const sheet = ref<HTMLElement | null>(null);
-const typed = ref({ amount: '', rate: '', prior: '', twoYears: '', estimate: '' });
+const typed = ref({ amount: '', rate: '', prior: '', twoYears: '', estimate: '', accWork: '' });
 
 async function load() {
   loading.value = true;
@@ -45,6 +45,7 @@ async function load() {
       typed.value.prior = r.inputs.priorYearTax != null ? toInput(r.inputs.priorYearTax, books.value.currency) : '';
       typed.value.twoYears = r.inputs.twoYearsAgoTax != null ? toInput(r.inputs.twoYearsAgoTax, books.value.currency) : '';
       typed.value.estimate = r.inputs.estimate != null ? toInput(r.inputs.estimate, books.value.currency) : '';
+      typed.value.accWork = r.inputs.accWorkLevyPct != null ? String(r.inputs.accWorkLevyPct) : '';
     }
   } finally {
     loading.value = false;
@@ -63,7 +64,12 @@ async function save(p: Omit<Parameters<typeof api.setYearInputs>[0], 'year'>) {
   }
 }
 const savePayg = () => save({ paygAmount: cents(typed.value.amount), paygRatePct: typed.value.rate.trim() ? Number(typed.value.rate) : null });
-const saveProv = () => save({ priorYearTax: cents(typed.value.prior), twoYearsAgoTax: cents(typed.value.twoYears), estimate: cents(typed.value.estimate) });
+const saveProv = () => save({
+  priorYearTax: cents(typed.value.prior),
+  twoYearsAgoTax: cents(typed.value.twoYears),
+  estimate: cents(typed.value.estimate),
+  accWorkLevyPct: typed.value.accWork.trim() ? Number(typed.value.accWork) : null,
+});
 
 const STATE_TEXT = { paid: 'Paid', upcoming: 'Due', overdue: 'Overdue' } as const;
 const word = computed(() => (au.value ? 'PAYG instalment' : 'Provisional tax'));
@@ -160,6 +166,16 @@ async function recordPayment() {
                 </td>
                 <td class="num">{{ money(prov.provisional) }}</td>
               </tr>
+              <tr v-if="prov.accLevy">
+                <td>
+                  Estimated ACC levies (separate invoice from ACC)
+                  <div class="subdued Small">
+                    Earners' {{ prov.accLevy.earnerPct }}% + Working Safer {{ prov.accLevy.workingSaferPct }}%<template v-if="prov.accLevy.workPct"> + Work {{ prov.accLevy.workPct }}%</template>
+                    on {{ money(prov.accLevy.liable) }} liable earnings ({{ money(prov.accLevy.totalExGst) }} + GST)
+                  </div>
+                </td>
+                <td class="num">{{ money(prov.accLevy.totalIncGst) }}</td>
+              </tr>
             </tbody>
           </table>
 
@@ -249,6 +265,16 @@ async function recordPayment() {
               align="right"
               :placeholder="prov ? toInput(prov.residual, books.currency) : ''"
               help-text="An estimate that turns out low is charged interest from each instalment date."
+              @blur="saveProv"
+              @keydown.enter="saveProv"
+            />
+            <TextField
+              v-model="typed.accWork"
+              label="ACC Work levy rate (optional)"
+              suffix="%"
+              inputmode="decimal"
+              placeholder="e.g. 0.58"
+              help-text="Per $100 of liable earnings for your BIC code (check your ACC invoice or businessdescription.co.nz). Added to Earners' and Working Safer levies above."
               @blur="saveProv"
               @keydown.enter="saveProv"
             />

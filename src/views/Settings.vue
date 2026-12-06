@@ -88,6 +88,7 @@ function fromBooks(c: Books): Form {
     caQuickMethod: c.caQuickMethod,
     caQuickRate: ratePercent(c.caQuickRatePpm),
     documentLocale: c.documentLocale,
+    ukMtdItsa: c.ukMtdItsa,
   };
 }
 
@@ -484,6 +485,12 @@ async function setLock(date: string | null) {
                 />
               </template>
             </template>
+            <ToggleSwitch
+              v-if="books.country === 'GB'"
+              v-model="form.ukMtdItsa"
+              label="Making Tax Digital for Income Tax (quarterly updates)"
+              help-text="Adds quarterly MTD ITSA reminders (7 Aug, 7 Nov, 7 Feb, 7 May) to the dashboard (mandatory from April 2026 over £50k, April 2027 over £30k)."
+            />
           </FormLayout>
         </CardSection>
       </Card>

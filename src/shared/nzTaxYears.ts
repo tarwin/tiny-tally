@@ -26,6 +26,10 @@ export interface NzTaxYear {
   upliftTwoYearsPct: number;
   /** Individual income tax: the rate on income above each threshold (cents). */
   brackets: { over: number; pct: number }[];
+  /** ACC Earners' levy rate (% excl. GST), Working Safer levy (%), and max liable earnings (cents). */
+  accEarnerPct: number;
+  accWorkingSaferPct: number;
+  accLiableMax: number;
   sources: string[];
   checked: string;
 }
@@ -67,6 +71,9 @@ export const NZ_TAX_YEARS: Record<number, NzTaxYear> = {
     homeOfficePerSqm: 5_310,
     homeOfficeSet: true,
     brackets: BRACKETS_OLD,
+    accEarnerPct: 1.53,
+    accWorkingSaferPct: 0.08,
+    accLiableMax: 13_938_400,
     sources: [`${KM}/kilometre-rates-2023-2024`, 'https://www.ird.govt.nz/home-office-expenses'],
   },
   2025: {
@@ -77,6 +84,9 @@ export const NZ_TAX_YEARS: Record<number, NzTaxYear> = {
     homeOfficePerSqm: 5_560,
     homeOfficeSet: true,
     brackets: BRACKETS_2025,
+    accEarnerPct: 1.60,
+    accWorkingSaferPct: 0.08,
+    accLiableMax: 14_228_300,
     sources: [`${KM}/kilometre-rates-2024-2025`, 'https://www.ird.govt.nz/home-office-expenses'],
   },
   2026: {
@@ -87,6 +97,9 @@ export const NZ_TAX_YEARS: Record<number, NzTaxYear> = {
     homeOfficePerSqm: 5_730,
     homeOfficeSet: true,
     brackets: BRACKETS_2025,
+    accEarnerPct: 1.67,
+    accWorkingSaferPct: 0.08,
+    accLiableMax: 15_279_000,
     sources: [`${KM}/kilometre-rates-2025-2026`, 'https://www.ird.govt.nz/updates/news-folder/2026/square-metre-rate-for-home-office-calculations-2026'],
   },
   2027: {
@@ -98,6 +111,9 @@ export const NZ_TAX_YEARS: Record<number, NzTaxYear> = {
     homeOfficePerSqm: 5_730,
     homeOfficeSet: false,
     brackets: BRACKETS_2025,
+    accEarnerPct: 1.75,
+    accWorkingSaferPct: 0.08,
+    accLiableMax: 15_661_000,
     sources: ['https://www.ird.govt.nz/updates/news-folder/2026/2025-2026-kilometre-rate-guidance'],
   },
 };
@@ -110,4 +126,30 @@ export function nzTaxYear(year: number): { rules: NzTaxYear; status: 'checked' |
   const before = year < YEARS[0];
   const near = NZ_TAX_YEARS[before ? YEARS[0] : YEARS[YEARS.length - 1]];
   return { rules: { ...near, year, kmSet: false, homeOfficeSet: false }, status: before ? 'before' : 'unchecked' };
+}
+
+/**
+ * Rough NZ ACC levy estimate (excl. GST) for a self-employed person:
+ * Earners' levy + Working Safer levy + optional Work levy (by BIC code, % per $100),
+ * capped at the annual ACC maximum liable earnings.
+ */
+export function nzAccLevyEstimate(profit: number, year: number, workLevyPct = 0) {
+  const { rules } = nzTaxYear(year);
+  const liable = Math.min(Math.max(0, profit), rules.accLiableMax);
+  const earners = Math.round((liable * rules.accEarnerPct) / 100);
+  const workingSafer = Math.round((liable * rules.accWorkingSaferPct) / 100);
+  const work = workLevyPct > 0 ? Math.round((liable * workLevyPct) / 100) : 0;
+  const totalExGst = earners + workingSafer + work;
+  const gst = Math.round(totalExGst * 0.15);
+  return {
+    liable,
+    earnerPct: rules.accEarnerPct,
+    workingSaferPct: rules.accWorkingSaferPct,
+    workPct: workLevyPct,
+    earners,
+    workingSafer,
+    work,
+    totalExGst,
+    totalIncGst: totalExGst + gst,
+  };
 }

@@ -76,6 +76,8 @@ export interface BooksSettings {
   caQuickRatePpm: number;
   /** Locale override for printed/PDF documents ('' = country default). */
   documentLocale: string;
+  /** UK: turn on quarterly Making Tax Digital for Income Tax (ITSA) update reminders. */
+  ukMtdItsa: boolean;
 }
 
 export interface Books extends BooksSettings {
@@ -379,6 +381,7 @@ export interface YearInputs {
   wages?: number;
   provisionalMethod?: 'standard' | 'estimation';
   estimate?: number;
+  accWorkLevyPct?: number;
   paygOption?: 'amount' | 'rate';
   paygRatePct?: number;
   paygAmount?: number;
@@ -582,6 +585,17 @@ export interface ProvisionalReport extends InstalmentYear {
   basis: 'last-year' | 'two-years' | 'estimate' | 'none';
   threshold: number;
   incomeTax: number;
+  accLevy: {
+    liable: number;
+    earnerPct: number;
+    workingSaferPct: number;
+    workPct: number;
+    earners: number;
+    workingSafer: number;
+    work: number;
+    totalExGst: number;
+    totalIncGst: number;
+  };
   withheld: { total: number; byClient: { id: number; name: string; amount: number }[] };
   residual: number;
   provisional: number;

@@ -60,6 +60,8 @@ export interface YearInputs {
   provisionalMethod?: 'standard' | 'estimation';
   /** NZ estimation: the residual income tax you expect, cents. */
   estimate?: number;
+  /** NZ: optional ACC Work levy rate (% per $100, from your BIC code) for ACC levy estimates. */
+  accWorkLevyPct?: number;
   /** Australia: pay the amount on the ATO's notice, or the instalment rate times instalment income. */
   paygOption?: 'amount' | 'rate';
   /** Australia: the instalment rate, percent. */
@@ -133,6 +135,7 @@ export function setYearInputs(p: { year: number; vehicle?: string | null } & { [
   if (has('wages')) now.wages = num(p.wages, 1e12, 'your wages');
   if (has('provisionalMethod')) now.provisionalMethod = oneOf(p.provisionalMethod, ['standard', 'estimation']);
   if (has('estimate')) now.estimate = num(p.estimate, 1e12, 'your estimate');
+  if (has('accWorkLevyPct')) now.accWorkLevyPct = num(p.accWorkLevyPct, 20, 'an ACC Work levy rate between 0 and 20%');
   if (has('paygOption')) now.paygOption = oneOf(p.paygOption, ['amount', 'rate']);
   if (has('paygRatePct')) now.paygRatePct = num(p.paygRatePct, 100, 'the instalment rate');
   if (has('paygAmount')) now.paygAmount = num(p.paygAmount, 1e12, 'the instalment amount');

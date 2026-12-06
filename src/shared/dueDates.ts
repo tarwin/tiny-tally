@@ -2,7 +2,7 @@
 // instalments, NZ provisional tax, the TPAR. Dates that land on a weekend or
 // a national public holiday move to the next working day (holidays.ts);
 // state and provincial holidays aren't known.
-import { nextWorkingDay } from './holidays';
+import { nextWorkingDay, prevWorkingDay } from './holidays';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -14,6 +14,7 @@ function addDays(date: string, n: number) {
 
 const au = (date: string) => nextWorkingDay(date, 'AU');
 const nz = (date: string) => nextWorkingDay(date, 'NZ');
+const ca = (date: string) => nextWorkingDay(date, 'CA');
 
 /** The month after `periodEnd`'s, as [year, month 1–12]. */
 function monthAfter(periodEnd: string): [number, number] {
@@ -113,16 +114,6 @@ export function tparDue(year: number): string {
   return au(`${year}-08-28`);
 }
 
-/** Shifts a Saturday or Sunday to the following Monday (for countries without a full holiday table yet). */
-function nextWeekday(date: string): string {
-  let d = date;
-  for (;;) {
-    const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
-    if (dow !== 0 && dow !== 6) return d;
-    d = addDays(d, 1);
-  }
-}
-
 /** Last day of month `m` (1–12) in year `y`, as YYYY-MM-DD. */
 function endOfMonth(y: number, m: number): string {
   const d = new Date(Date.UTC(y, m, 0));
@@ -134,9 +125,8 @@ function periodMonths(periodStart: string, periodEnd: string) {
 }
 
 /**
- * United Kingdom: VAT return and payment are due 1 calendar month plus 7 days
- * after the end of the accounting period (HMRC standard rule: e.g. quarter
- * ending 31 March is due 7 May).
+ * United Kingdom: VAT return deadline is 1 calendar month plus 7 days after period end.
+ * Cleared electronic payment must reach HMRC by the last working day on or before that date.
  */
 export function ukVatDue(periodEnd: string): string {
   const y = Number(periodEnd.slice(0, 4));
@@ -146,23 +136,43 @@ export function ukVatDue(periodEnd: string): string {
   return `${ny}-${pad(nm)}-07`;
 }
 
+/** Last UK working day on or before the VAT deadline (for cleared bank payment to HMRC). */
+export function ukVatPaymentDue(periodEnd: string): string {
+  return prevWorkingDay(ukVatDue(periodEnd), 'GB');
+}
+
 /**
- * Canada: monthly and quarterly GST/HST returns are due 1 month after period end.
+ * UK Making Tax Digital for Income Tax (MTD ITSA) standard quarterly update deadlines
+ * for the tax year ending 5 April `year` (from April 2026 for £50k+, April 2027 for £30k+).
+ */
+export function ukMtdItsaQuarters(year: number): { quarter: number; label: string; from: string; to: string; due: string }[] {
+  const s = year - 1;
+  return [
+    { quarter: 1, label: 'Q1 (6 Apr–5 Jul)', from: `${s}-04-06`, to: `${s}-07-05`, due: `${s}-08-07` },
+    { quarter: 2, label: 'Q2 (6 Jul–5 Oct)', from: `${s}-07-06`, to: `${s}-10-05`, due: `${s}-11-07` },
+    { quarter: 3, label: 'Q3 (6 Oct–5 Jan)', from: `${s}-10-06`, to: `${year}-01-05`, due: `${year}-02-07` },
+    { quarter: 4, label: 'Q4 (6 Jan–5 Apr)', from: `${year}-01-06`, to: `${year}-04-05`, due: `${year}-05-07` },
+  ];
+}
+
+/**
+ * Canada: monthly and quarterly GST/HST returns are due 1 month after period end
+ * (shifted to the next business day if on a weekend or CRA statutory holiday).
  * Annual sole proprietors with a 31 December year-end file by 15 June (payment
  * is due 30 April); other year-ends are due 3 months after period end.
  */
 export function caGstDue(periodStart: string, periodEnd: string): string {
   const months = periodMonths(periodStart, periodEnd);
   if (months >= 12) {
-    if (periodEnd.slice(5) === '12-31') return nextWeekday(`${Number(periodEnd.slice(0, 4)) + 1}-06-15`);
+    if (periodEnd.slice(5) === '12-31') return ca(`${Number(periodEnd.slice(0, 4)) + 1}-06-15`);
     const y = Number(periodEnd.slice(0, 4));
     const m = Number(periodEnd.slice(5, 7)) + 3;
     const ny = y + Math.floor((m - 1) / 12);
     const nm = ((m - 1) % 12) + 1;
-    return nextWeekday(endOfMonth(ny, nm));
+    return ca(endOfMonth(ny, nm));
   }
   const [y, m] = monthAfter(periodEnd);
-  return nextWeekday(endOfMonth(y, m));
+  return ca(endOfMonth(y, m));
 }
 
 /**

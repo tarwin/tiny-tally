@@ -34,6 +34,7 @@ import { updateSettings } from '../backend/settings.ts';
 import { setYearInputs } from '../backend/taxYear.ts';
 import { saveTrip } from '../backend/trips.ts';
 import { estimatedTax } from '../backend/usTax.ts';
+import { provisionalTax } from '../backend/auNzTax.ts';
 import { COUNTRY_STAGE } from '../src/shared/countries.ts';
 import { buildTparFile } from '../src/shared/tparFile.ts';
 import { buildIris1099Csv, inferTinType } from '../src/shared/iris1099.ts';
@@ -43,7 +44,9 @@ import { ukIncomeTaxEstimate, ukSimplifiedWfh } from '../src/shared/ukTaxYears.t
 import { carClaim } from '../src/shared/carRates.ts';
 import { depreciationYear } from '../src/shared/depreciation.ts';
 import { inItcSetOff, roundRupee } from '../src/shared/india.ts';
-import { ieVatDue, sgGstDue, zaVatDue } from '../src/shared/dueDates.ts';
+import { caGstDue, ieVatDue, sgGstDue, ukMtdItsaQuarters, ukVatPaymentDue, zaVatDue } from '../src/shared/dueDates.ts';
+import { publicHolidays } from '../src/shared/holidays.ts';
+import { nzAccLevyEstimate } from '../src/shared/nzTaxYears.ts';
 import { sgUenError } from '../src/shared/sg.ts';
 import { ieVatError } from '../src/shared/ie.ts';
 import { zaVatError } from '../src/shared/za.ts';
@@ -488,6 +491,67 @@ test('South Africa (ZA): SARS VAT validation, 15% VAT201, Mar-Feb FY, and IRP6 d
     // IRP6 provisional tax due 31 Aug
     const dl = allDeadlines({ today: '2026-08-10', days: 30 }, dummyHelpers);
     assert.ok(dl.some((d) => /IRP6/.test(d.title) && d.due === '2026-08-31'));
+  });
+  b.close();
+});
+
+// ---- Polish items: NZ ACC levies, UK/CA holidays, UK MTD ITSA reminders -----
+
+test('NZ ACC levy estimate calculates Earners, Working Safer, optional Work levy, and caps at max liable earnings', async () => {
+  const est = nzAccLevyEstimate(10_000_000, 2026, 0.5); // $100,000 profit, 0.5% Work levy
+  assert.equal(est.liable, 10_000_000);
+  assert.equal(est.earners, 167_000); // 1.67%
+  assert.equal(est.workingSafer, 8_000); // 0.08%
+  assert.equal(est.work, 50_000); // 0.50%
+  assert.equal(est.totalExGst, 225_000);
+  assert.equal(est.totalIncGst, 258_750);
+
+  const capped = nzAccLevyEstimate(30_000_000, 2026, 0);
+  assert.equal(capped.liable, 15_279_000, 'Capped at 2025-26 ACC max liable earnings');
+
+  const b = await makeBooks({ name: 'Wellington Studio', country: 'NZ', fiscalYearStart: '04-01', taxEnabled: true });
+  b.run(() => {
+    setYearInputs({ year: 2026, accWorkLevyPct: 0.4 });
+    const prov = provisionalTax({ year: 2026, today: '2026-03-31' }, () => ({ income: 8_000_000, net: 8_000_000 }));
+    assert.equal(prov.accLevy.liable, 8_000_000);
+    assert.equal(prov.accLevy.workPct, 0.4);
+    assert.equal(prov.accLevy.work, 32_000);
+    assert.ok(prov.accLevy.totalIncGst > prov.accLevy.totalExGst);
+  });
+  b.close();
+});
+
+test('UK & Canada holiday tables shift payment/filing due dates properly', () => {
+  const gb2026 = publicHolidays('GB', 2026);
+  assert.ok(gb2026.has('2026-05-04'), 'Early May bank holiday 2026');
+  assert.ok(gb2026.has('2026-05-25'), 'Spring bank holiday 2026');
+  assert.ok(gb2026.has('2026-08-31'), 'Summer bank holiday 2026');
+  // 2027-02-07 is Sunday -> HMRC cleared payment due Friday 2027-02-05
+  assert.equal(ukVatPaymentDue('2026-12-31'), '2027-02-05');
+
+  const ca2026 = publicHolidays('CA', 2026);
+  assert.ok(ca2026.has('2026-05-18'), 'Victoria Day 2026');
+  assert.ok(ca2026.has('2026-07-01'), 'Canada Day 2026');
+  assert.ok(ca2026.has('2026-09-07'), 'Labour Day 2026');
+  assert.ok(ca2026.has('2026-09-30'), 'National Day for Truth and Reconciliation 2026');
+  assert.ok(ca2026.has('2026-10-12'), 'Thanksgiving 2026');
+  assert.ok(ca2026.has('2026-11-11'), 'Remembrance Day 2026');
+  // Aug 2026 monthly GST return due 30 Sep 2026 (federal statutory holiday) -> shifts to 2026-10-01
+  assert.equal(caGstDue('2026-08-01', '2026-08-31'), '2026-10-01');
+});
+
+test('UK MTD for Income Tax quarterly reminders only appear when ukMtdItsa is enabled', async () => {
+  const qs = ukMtdItsaQuarters(2027);
+  assert.deepEqual(qs.map((q) => q.due), ['2026-08-07', '2026-11-07', '2027-02-07', '2027-05-07']);
+
+  const b = await makeBooks({ name: 'London Freelance', country: 'GB', fiscalYearStart: '04-06', taxEnabled: false });
+  b.run(() => {
+    const offDl = allDeadlines({ today: '2026-07-20', days: 30 }, dummyHelpers);
+    assert.ok(!offDl.some((d) => /MTD for Income Tax/.test(d.title)), 'No MTD ITSA reminder when disabled');
+
+    updateSettings({ ukMtdItsa: true });
+    const onDl = allDeadlines({ today: '2026-07-20', days: 30 }, dummyHelpers);
+    assert.ok(onDl.some((d) => /MTD for Income Tax/.test(d.title) && d.due === '2026-08-07'), 'Q1 MTD ITSA due 7 Aug');
   });
   b.close();
 });

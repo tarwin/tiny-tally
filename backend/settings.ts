@@ -75,6 +75,8 @@ export interface BooksSettings {
   caQuickRatePpm: number;
   /** Locale override for printed/PDF documents (e.g. 'de-DE', 'en-AU'); '' uses country default. */
   documentLocale: string;
+  /** UK: turn on quarterly Making Tax Digital for Income Tax (ITSA) update reminders. */
+  ukMtdItsa: boolean;
 }
 
 type Field = { key: string; parse: (v: string | null) => any; write: (v: any) => string | null };
@@ -182,6 +184,7 @@ const FIELDS: Record<keyof BooksSettings, Field> = {
   caQuickMethod: { key: 'ca_quick_method', ...bool(false) },
   caQuickRatePpm: { key: 'ca_quick_rate_ppm', ...int(88_000, 0, 200_000) },
   documentLocale: { key: 'document_locale', ...str() },
+  ukMtdItsa: { key: 'uk_mtd_itsa', ...bool(false) },
   basOnline: { key: 'bas_online', ...bool(false) },
   basLodgment: { key: 'bas_lodgment', ...oneOf(['standard', 'online', 'agent'], 'standard') },
   gstCycle: { key: 'gst_cycle', ...oneOf(['odd', 'even'], 'odd') },

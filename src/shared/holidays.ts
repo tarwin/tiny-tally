@@ -47,6 +47,20 @@ function nthMonday(y: number, month: number, n: number) {
   return iso(utc(y, month, 1 + offset + (n - 1) * 7));
 }
 
+/** The last Monday of a month. */
+function lastMonday(y: number, month: number) {
+  const last = utc(y, month + 1, 0);
+  const offset = (last.getUTCDay() + 6) % 7;
+  return iso(utc(y, month + 1, -offset));
+}
+
+/** Victoria Day (Canada): the Monday immediately preceding 25 May. */
+function victoriaDay(y: number) {
+  const may24 = utc(y, 5, 24);
+  const offset = (may24.getUTCDay() + 6) % 7;
+  return iso(utc(y, 5, 24 - offset));
+}
+
 /**
  * Holidays that fall together (Christmas and Boxing Day, 1 and 2 January):
  * any on a weekend move to the next weekdays after them not already taken.
@@ -71,25 +85,44 @@ const MATARIKI: Record<number, string> = {
 
 const cache = new Map<string, Set<string>>();
 
-export function publicHolidays(country: 'AU' | 'NZ', y: number): Set<string> {
+export type HolidayCountry = 'AU' | 'NZ' | 'GB' | 'CA';
+
+export function publicHolidays(country: HolidayCountry, y: number): Set<string> {
   const key = `${country}${y}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const p = (m: number, d: number) => iso(utc(y, m, d));
   const sunday = easter(y);
-  const list = [
-    addDays(sunday, -2),
-    addDays(sunday, 1),
-    p(4, 25),
+  const list: string[] = [
+    addDays(sunday, -2), // Good Friday
+    addDays(sunday, 1), // Easter Monday
     ...mondayise([p(12, 25), p(12, 26)]),
   ];
   if (country === 'AU') {
-    list.push(...mondayise([p(1, 1)]), ...mondayise([p(1, 26)]));
-  } else {
-    list.push(...mondayise([p(1, 1), p(1, 2)]), ...mondayise([p(2, 6)]), nthMonday(y, 6, 1), nthMonday(y, 10, 4));
+    list.push(p(4, 25), ...mondayise([p(1, 1)]), ...mondayise([p(1, 26)]));
+  } else if (country === 'NZ') {
+    list.push(p(4, 25), ...mondayise([p(1, 1), p(1, 2)]), ...mondayise([p(2, 6)]), nthMonday(y, 6, 1), nthMonday(y, 10, 4));
     if (MATARIKI[y]) list.push(MATARIKI[y]);
     // Anzac Day on a weekend is Mondayised in New Zealand.
     if (weekend(p(4, 25))) list.push(...mondayise([p(4, 25)]));
+  } else if (country === 'GB') {
+    // England & Wales bank holidays: New Year's Day, Good Friday, Easter Monday,
+    // Early May (1st Mon), Spring (last Mon May), Summer (last Mon Aug), Christmas, Boxing Day.
+    list.push(...mondayise([p(1, 1)]), nthMonday(y, 5, 1), lastMonday(y, 5), lastMonday(y, 8));
+  } else if (country === 'CA') {
+    // Canada federal statutory holidays observed by CRA for filing/payment due dates:
+    // New Year's Day, Good Friday, Easter Monday, Victoria Day, Canada Day, Labour Day,
+    // National Day for Truth and Reconciliation (30 Sep), Thanksgiving (2nd Mon Oct),
+    // Remembrance Day (11 Nov), Christmas, Boxing Day.
+    list.push(
+      ...mondayise([p(1, 1)]),
+      victoriaDay(y),
+      ...mondayise([p(7, 1)]),
+      nthMonday(y, 9, 1),
+      ...mondayise([p(9, 30)]),
+      nthMonday(y, 10, 2),
+      ...mondayise([p(11, 11)]),
+    );
   }
   const set = new Set(list);
   cache.set(key, set);
@@ -97,8 +130,15 @@ export function publicHolidays(country: 'AU' | 'NZ', y: number): Set<string> {
 }
 
 /** The date, or the next day that isn't a weekend or national public holiday. */
-export function nextWorkingDay(date: string, country: 'AU' | 'NZ'): string {
+export function nextWorkingDay(date: string, country: HolidayCountry): string {
   let d = date;
   while (weekend(d) || publicHolidays(country, Number(d.slice(0, 4))).has(d)) d = addDays(d, 1);
+  return d;
+}
+
+/** The date, or the previous day that isn't a weekend or national public holiday (e.g. HMRC payment clearance). */
+export function prevWorkingDay(date: string, country: HolidayCountry): string {
+  let d = date;
+  while (weekend(d) || publicHolidays(country, Number(d.slice(0, 4))).has(d)) d = addDays(d, -1);
   return d;
 }

@@ -8,7 +8,7 @@ import { yearInputs } from './taxYear';
 import { auTaxYear } from '../src/shared/auTaxYears';
 import { nzTaxYear } from '../src/shared/nzTaxYears';
 import { usTaxYear } from '../src/shared/usTaxYears';
-import { inGstr1Due, nzGstAnchor, taxReturnDue, tparDue } from '../src/shared/dueDates';
+import { inGstr1Due, nzGstAnchor, taxReturnDue, tparDue, ukMtdItsaQuarters } from '../src/shared/dueDates';
 import { t4aDue } from '../src/shared/caTaxYears';
 import { incomeYearOf, incomeYearRange } from '../src/shared/incomeYear';
 import { RETURN_FORMS, isReturnKind } from '../src/shared/taxReturns';
@@ -233,6 +233,13 @@ export function allDeadlines(
       const jul31 = `${y}-07-31`;
       if (within(jul31)) {
         out.push({ key: `uk-sa-jul-${y}`, title: `Self Assessment 2nd Payment on Account`, due: jul31, route: '/reports/income-tax-return' });
+      }
+      if (s.ukMtdItsa) {
+        for (const q of ukMtdItsaQuarters(y)) {
+          if (within(q.due)) {
+            out.push({ key: `uk-mtd-itsa-${y}-q${q.quarter}`, title: `MTD for Income Tax ${q.label} update`, due: q.due, route: '/reports/income-tax-return' });
+          }
+        }
       }
     }
   }

@@ -27,6 +27,8 @@ Checked 2026-11-03. Tables: `src/shared/usTaxYears.ts`,
 | Schedule C line numbers (2025: other expenses on 27b) | | [IRS: Instructions for Schedule C](https://www.irs.gov/instructions/i1040sc) |
 | Form 1099-NEC Copy B (recipient statement): boxes, wording and Instructions for Recipient. Tax year 2025 on Rev. April 2025 (box 1); 2026 on Rev. December 2026 (box 1a, with 1b cash tips, 1c TTOC, 1d overtime left empty). Plain-paper substitute statements allowed; recipient's TIN may show the last four digits. Compared 2026-11-24 | | [Form 1099-NEC (Rev. 12-2026)](https://www.irs.gov/pub/irs-pdf/f1099nec.pdf), [Rev. 4-2025](https://www.irs.gov/pub/irs-prior/f1099nec--2025.pdf), [Pub. 1179](https://www.irs.gov/pub/irs-pdf/p1179.pdf) |
 | Schedule C 2026: interest split into 16a mortgage, 16b vehicle loan (new: the business-use share, with either the mileage rate or actual costs), 16c other; nothing else renumbered. Compared 2026-11-24 with the 2025 form | final form (Oct 2026), draft instructions (Oct 2026); re-check 16b against the final instructions | [2026 Schedule C](https://www.irs.gov/pub/irs-pdf/f1040sc.pdf), [draft 2026 instructions](https://www.irs.gov/pub/irs-dft/i1040sc--dft.pdf) |
+| 1099-NEC IRIS CSV export | Taxpayer Portal CSV columns, EIN/SSN inference, payer checks | [IRS IRIS Taxpayer Portal](https://www.irs.gov/filing/e-file-information-returns-with-iris) |
+| Section 199A QBI deduction & state estimated tax | Optional 20% QBI deduction and state income tax % on 1040-ES | [IRS: Qualified Business Income Deduction](https://www.irs.gov/newsroom/qualified-business-income-deduction) |
 | State economic nexus thresholds | per state | Each state's own page, linked in `src/shared/usStates.ts` (`source`) |
 
 Not confirmed: some states' own pages contradict themselves on nexus
@@ -52,7 +54,8 @@ refuses some automated fetches; pages were read in full with curl.
 | PAYG instalments: options, instalment income | | [ATO: calculate your PAYG instalments](https://www.ato.gov.au/businesses-and-organisations/income-deductions-and-concessions/payg-instalments/calculate-your-payg-instalments), [instalment income](https://www.ato.gov.au/businesses-and-organisations/income-deductions-and-concessions/payg-instalments/calculate-your-payg-instalments/instalment-income) |
 | PAYG due dates | 28 Oct, 28 Feb, 28 Apr, 28 Jul | [ATO: when PAYG instalments are due](https://www.ato.gov.au/businesses-and-organisations/income-deductions-and-concessions/payg-instalments/when-are-payg-instalments-due) |
 | BAS due dates | quarterly 28th (Oct–Dec: 28 Feb), monthly 21st, annual 31 Oct; weekends and holidays to the next business day | [ATO: BAS due dates](https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/business-activity-statements-bas/due-dates-for-lodging-and-paying-your-bas) |
-| Online lodgment concession | 2 more weeks for quarterly BAS lodged online: Q1 11 Nov, Q3 12 May, Q4 11 Aug; none for Q2 or monthly (strictly for self-lodgers; agents have their own program) | same ATO page |
+| TPAR: electronic lodgment file (TPAR.C01) | Fixed-width 996-byte records separated by CRLF, uploaded via ATO Online Services for Business | [ATO: TPAR electronic reporting specification](https://softwaredevelopers.ato.gov.au/taxable-payments-annual-report) |
+| Online and agent lodgment concessions | +2 weeks self-lodged online (Q1 11 Nov, Q3 12 May, Q4 11 Aug); +4 weeks via registered tax or BAS agent (Q1 25 Nov, Q3 26 May, Q4 25 Aug); none for Q2 or monthly | [ATO: BAS due dates](https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/business-activity-statements-bas/due-dates-for-lodging-and-paying-your-bas) |
 | BAS form view layout | BAS A quarterly statement, NAT 4189-09.2025 (sample "A_SO"): GST options 1–3 (G1, G2, G3, G10, G11, G21–G24), PAYG withheld (W1, W2, W4, W3, W5), PAYG instalment (T7–T9, T1–T4, T11), summary 1A, 4, 5A, 7, 8A / 1B, 5B, 8B, and 9. Compared 2026-11-20; the ATO revises the form from time to time | [ATO: business activity statements](https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/business-activity-statements-bas) |
 | National public holidays | New Year's Day, Australia Day, Good Friday, Easter Monday, Anzac Day, Christmas, Boxing Day; weekend Christmas/Boxing/New Year/Australia Day moved to the next weekdays (as most states do). State holidays not included | [Fair Work: public holidays](https://www.fairwork.gov.au/employment-conditions/public-holidays) |
 | No-ABN withholding | 47% (top rate + Medicare levy) on supplies over $75 ex GST, reported at W4 and in the TPAR | [ATO: withholding if ABN not quoted](https://www.ato.gov.au/businesses-and-organisations/hiring-and-paying-your-workers/payg-withholding/payments-you-need-to-withhold-from/payments-to-other-businesses/withholding-if-abn-not-quoted) |
@@ -62,10 +65,8 @@ refuses some automated fetches; pages were read in full with curl.
 | Resident tax rates 2024-25, 2025-26 | 0 / 16 / 30 / 37 / 45% at $18,200, $45,000, $135,000, $190,000 | [SuperGuide](https://www.superguide.com.au/how-super-works/income-tax-rates-brackets) (third party); official: [ATO tax rates](https://www.ato.gov.au/tax-rates-and-codes/tax-rates-australian-residents) |
 
 Not confirmed: the working from home rate for 2026-27 (the app uses 70c and
-says it isn't set); the extra two weeks for lodging online (not used: the
-app gives the standard dates); tax agent lodgment program dates; the P8 form
-itself (labels are from the instructions, which give no letter for cost of
-sales or total business income).
+says it isn't set); the P8 form itself (labels are from the instructions,
+which give no letter for cost of sales or total business income).
 
 ## New Zealand
 
@@ -84,7 +85,8 @@ and GST Act 1985 were read in full with curl.
 | Logbook, 25% rule | 90 days, 3 years; without one, at most 25% | Income Tax Act 2007 ss DE 4, DE 6–DE 10; [IRD: vehicle expenses](https://www.ird.govt.nz/vehicle-expenses), [IRD: use a logbook](https://www.ird.govt.nz/income-tax/income-tax-for-businesses-and-organisations/types-of-business-expenses/claiming-vehicle-expenses/use-a-logbook) |
 | Home office square metre rate | $53.10 (2023-24), $55.60 (2024-25), $57.30 (2025-26) | [IRD: home office](https://www.ird.govt.nz/home-office-expenses), [IRD news, 15 Jun 2026](https://www.ird.govt.nz/updates/news-folder/2026/square-metre-rate-for-home-office-calculations-2026); method in Income Tax Act s DB 18AA |
 | Provisional tax: who, standard method | RIT over $5,000; last year +5%, or two years ago +10% | Income Tax Act ss RC 3, RC 5; [IRD: standard option](https://www.ird.govt.nz/income-tax/provisional-tax/provisional-tax-options/standard-option) |
-| Provisional tax due dates (31 March balance date) | 28 Aug, 15 Jan, 7 May | [IRD: payment dates](https://www.ird.govt.nz/income-tax/provisional-tax/paying-your-provisional-tax/payment-dates-for-provisional-tax) |
+| Provisional tax due dates (31 March balance date) | 3 instalments (28 Aug, 15 Jan, 7 May); 2 instalments for 6-monthly GST filers (28 Oct, 7 May) | [IRD: payment dates](https://www.ird.govt.nz/income-tax/provisional-tax/paying-your-provisional-tax/payment-dates-for-provisional-tax) |
+| ACC levies (self-employed) | Earners' levy 1.53% (2023-24), 1.60% (2024-25), 1.67% (2025-26), 1.75% (2026-27); Working Safer 0.08%; optional user-entered Work levy % (BIC); capped at annual liable earnings maximum ($152,790 in 2025-26) | [ACC: levies you pay](https://www.acc.co.nz/for-business/understanding-your-cover-options/types-of-levies/) |
 | Interest safe harbour | RIT under $60,000 | [IRD: interest on provisional tax](https://www.ird.govt.nz/income-tax/provisional-tax/interest-on-provisional-tax) |
 | Weekends and holidays | next working day | [IRD: when to pay](https://www.ird.govt.nz/managing-my-tax/make-a-payment/when-to-pay) |
 | Public holidays | Holidays Act 2003: 1 & 2 Jan, Waitangi Day, Good Friday, Easter Monday, Anzac Day, King's Birthday (1st Mon June), Matariki, Labour Day (4th Mon Oct), Christmas, Boxing Day; Mondayised. Anniversary days not included | [Employment NZ: public holidays](https://www.employment.govt.nz/leave-and-holidays/public-holidays/public-holidays-and-anniversary-dates) |
@@ -98,8 +100,7 @@ and GST Act 1985 were read in full with curl.
 | Individual tax rates from 31 July 2024 | 10.5 / 17.5 / 30 / 33 / 39% at $15,600, $53,500, $78,100, $180,000 | [nztax.tools](https://nztax.tools/tax-insights/2025-26-nz-tax-rate-changes/) (third party; the $180,000 step wasn't confirmed there) |
 
 Not confirmed: the 2026-27 kilometre and home office rates (not out yet; the
-app uses 2025-26's and says so); the provisional tax dates for 6-monthly GST
-filers (not used); the 2024-25 composite tax rates (the app uses the new
+app uses 2025-26's and says so); the 2024-25 composite tax rates (the app uses the new
 brackets for that year, so its estimate is a little high); the 21-day GST
 registration rule is in the Act but not on IRD's current page.
 
@@ -118,10 +119,10 @@ guides. These rules rarely change; the limits are in the year tables above.
 | US section 179 and bonus | Not limit-checked in the app: section 179's limit is far above a small business's purchases, and 100% bonus depreciation is back for property acquired after 19 January 2025 | [IRS Publication 946](https://www.irs.gov/publications/p946); One Big Beautiful Bill Act (2025) |
 | US gain on sale | Form 4797, not Schedule C | [Instructions for Form 4797](https://www.irs.gov/instructions/i4797) |
 
-Simplified: AU pool disposals are treated as a balancing adjustment on the
-asset rather than reducing the pool; NZ's Investment Boost isn't applied (add
-it to the cost basis by hand); AU low-cost asset pools and US mid-quarter
-convention, listed property limits and luxury car caps aren't covered.
+| UK Capital Allowances | AIA 100% up to £1,000,000; Main Pool 18% WDA; Special Rate Pool 6% WDA; £1,000 small-pool full write-off | [GOV.UK: Capital allowances](https://www.gov.uk/capital-allowances) |
+| Canada CCA | Class 12 (100% small tools/software), Class 50 (55% computers), Class 10 (30% vehicles), Class 8 (20% furniture/equipment); half-year rule in year of acquisition | [CRA: Classes of depreciable property](https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/sole-proprietorships-partnerships/report-business-income-expenses/claiming-capital-cost-allowance/classes.html) |
+
+Simplified: AU pool disposals reduce the pool balance (and only trigger a balancing gain if the pool goes negative); NZ's 20% Investment Boost applies when `isNewAsset` is enabled on assets first used from 22 May 2025. AU low-cost asset pools and US mid-quarter convention, listed property limits, and luxury car caps aren't covered.
 
 ## India
 
@@ -141,11 +142,15 @@ reproductions and third parties.
 | TDS on professional fees: 10% over Rs 50,000 a year, on the amount before GST | a suggestion on the customer | [CA Dialogue](https://cadialogue.in/tds-professional-fees-section-393-tax-year-2026/) (third party) |
 | State codes, GSTIN check character | | Several third-party lists agree; the GSTIN check was tested on one published sample number |
 
-Not confirmed or not built: section 170 is not applied to invoices (they show
-paise); HSN/SAC digit requirements by turnover; one GST rate per set of books;
-input tax credit isn't split by head; no reverse-charge purchases, no income
-tax return, trips or depreciation for India; statements stay in rupees for
-foreign customers.
+| GSTR-1 structured JSON export | Tables 4A (B2B), 5A (B2CL > Rs 1,00,000 per Notif. 12/2024), 6A (EXP WPAY/WOPAY), 7 (B2CS), 8 (Nil/Exempt), 9B (CDNR/CDNUR), 12 (HSN/SAC) | GST Offline Tool v3.0.4 schema |
+| ITC head split, Rule 88A set-off, and purchase RCM | ITC splits into IGST/CGST/SGST from supplier state/GSTIN; Rule 88A exhausts IGST credit first; RCM purchases (`RC`) report in Table 3.1(d) (cash) and Table 4(A)(3) (ITC) | CGST Act s 49B, CGST Rule 88A |
+| Section 44ADA presumptive taxation | 50% deemed profit on gross receipts up to Rs 50 lakh (Rs 75 lakh when cash receipts <= 5%); advance tax dates 15 Jun, 15 Sep, 15 Dec, 15 Mar (100% by 15 Mar under 44ADA) | Income-tax Act s 44ADA |
+| Due dates | GSTR-1 (11th monthly / 13th QRMP), GSTR-3B (20th monthly / 22nd QRMP), annual LUT renewal before 1 April | CBIC due date notifications |
+
+Not confirmed or not built: HSN/SAC digit requirements by turnover; e-invoicing
+above Rs 5 crore; full ITR-3/ITR-4 filing schedules; statements stay in rupees for
+foreign customers. Section 170 rounding is applied on the GSTR-3B net payable summary
+rather than modifying individual invoice line paise.
 
 ### GST rates (checked 2026-11-04)
 
@@ -185,19 +190,23 @@ Checked 2026-11-04. Tables and rules: `src/shared/canada.ts`,
 | Return lines 101, 103 to 115; line 103 covers paid and unpaid invoices | | [CRA: RC4022 (Rev. 25)](https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/rc4022/general-information-gst-hst-registrants.html) |
 | Filing periods: annual up to $1.5M, quarterly to $6M, monthly above | | RC4022 |
 | E-filing for periods from 2024, except selected financial institutions and most charities; NETFILE takes typed figures | | RC4022 |
-| Small supplier $30,000 | not used in the app | RC4022 |
+| Small supplier $30,000 | Tracked over four consecutive calendar quarters on the dashboard | RC4022 |
 | Services are supplied where the recipient's address is obtained | why the rate follows the customer's province | RC4022 |
 | Only listed services to non-residents are zero-rated | why an export line needs a person's check | RC4022 |
-| Half the GST/HST on meals and entertainment | entered by hand | CRA page on meals and entertainment |
+| Half the GST/HST on meals and entertainment | Seeded at 50% claimable ITC (`itc_pct`) on Meals & Entertainment | CRA page on meals and entertainment |
+| Provincial sales taxes (optional) | BC PST 7% (non-claimable), SK PST 6% (non-claimable), MB RST 7% (non-claimable), QC QST 9.975% (claimable ITR) via multi-component `line_taxes` | Provincial finance / Revenu Québec guides |
+| CRA Quick Method (optional) | Remittance rate on tax-included supplies minus 1% credit on first $30,000 | CRA RC4058 |
+| T2125, CCA, per-km rates, T4A | Form T2125 line mapping, CCA classes 8/10/12/50, CRA per-km 72c/66c, T4A Box 048 ($500 threshold, due end of Feb) | CRA T4002, RC4157 |
+| Federal statutory holidays | New Year's Day, Good Friday, Easter Monday, Victoria Day, Canada Day, Labour Day, Truth & Reconciliation Day, Thanksgiving, Remembrance Day, Christmas, Boxing Day | CRA filing due-date rules |
 
 Not confirmed: invoice field thresholds (memo 8-4 gives $30 and $150, a summary
 in RC4022 reads as $100 and $500; Tiny Tally prints every field either way).
 Business Number format and the calendar year for sole proprietors are general
-knowledge, not checked against a page. QST at 9.975% and the PST notes come from
-non-government sources. Instalment dates in the demo are from memory.
+knowledge, not checked against a page. Provincial PST/RST/QST exemptions on specific
+goods or services aren't modelled automatically.
 
-Not built: the Quick Method, PST, RST and QST, place of supply for goods, real
-property or anything other than the customer's address, income tax (T2125).
+Not built: place of supply for goods or real property, provincial statutory holidays
+beyond federal CRA holidays.
 
 ## United Kingdom
 
@@ -208,12 +217,15 @@ Checked 2026-11-04. Tables and rules: `src/shared/uk.ts`,
 | Figure | Value | Source |
 |---|---|---|
 | Rates 20, 5 and 0% | | [GOV.UK: VAT rates](https://www.gov.uk/vat-rates) |
-| Registration threshold £90,000 | not used in the app | [GOV.UK: VAT thresholds](https://www.gov.uk/how-vat-works/vat-thresholds) |
+| Registration threshold £90,000 | Tracked over a rolling 12-month window on the dashboard | [GOV.UK: VAT thresholds](https://www.gov.uk/how-vat-works/vat-thresholds) |
 | The nine boxes; Box 6 includes zero-rated, reduced, exempt, exports, outside the scope; Box 7 leaves out wages and similar; business entertainment isn't in Box 4 | | [VAT Notice 700/12](https://www.gov.uk/guidance/how-to-fill-in-and-submit-your-vat-return-vat-notice-70012) |
+| Reverse charge (`RC` / `RCS`) | Overseas B2B purchases self-assess 20% VAT into Boxes 1 and 4 and net into Boxes 6 and 7; overseas B2B sales print the reverse-charge notice | VAT Notice 700/12 |
 | All VAT-registered businesses file through software unless exempt; a CSV import or export counts as a digital link, copy and paste doesn't; bridging software is allowed | | [VAT Notice 700/22](https://www.gov.uk/government/publications/vat-notice-70022-making-tax-digital-for-vat/vat-notice-70022-making-tax-digital-for-vat) |
 | Invoice contents: sequential number, time of supply, supplier and customer, VAT number, each description's quantity, rate and amount, sterling VAT total | | [VAT Notice 700/21](https://www.gov.uk/guidance/record-keeping-for-vat-notice-70021), section 4.1 |
 | The three sets of quarter ends | stagger groups | [HMRC manual DMBM530020](https://www.gov.uk/hmrc-internal-manuals/debt-management-and-banking/dmbm530020) |
-| MTD Income Tax: over £50,000 from April 2026, £30,000 April 2027, £20,000 April 2028 | not sent by Tiny Tally | [GOV.UK: MTD for Income Tax](https://www.gov.uk/government/publications/extension-of-making-tax-digital-for-income-tax-self-assessment-to-sole-traders-and-landlords/making-tax-digital-for-income-tax-self-assessment-for-sole-traders-and-landlords) |
+| SA103, AMAP mileage, simplified WFH, Capital Allowances | 6 Apr to 5 Apr tax year; 45p first 10,000 mi / 25p after; WFH £10/£18/£26 per month; AIA £1m, 18%/6% pools, £1,000 small pool; 31 Jan & 31 Jul SA reminders | [HMRC BIM75005](https://www.gov.uk/hmrc-internal-manuals/business-income-manual/bim75005), [GOV.UK: Self Assessment](https://www.gov.uk/self-assessment-tax-returns) |
+| MTD Income Tax: over £50,000 from April 2026, £30,000 April 2027, £20,000 April 2028 | Optional quarterly reminders (7 Aug, 7 Nov, 7 Feb, 7 May) in Settings; not submitted directly by Tiny Tally | [GOV.UK: MTD for Income Tax](https://www.gov.uk/government/publications/extension-of-making-tax-digital-for-income-tax-self-assessment-to-sole-traders-and-landlords/making-tax-digital-for-income-tax-self-assessment-for-sole-traders-and-landlords) |
+| England & Wales bank holidays | New Year's Day, Good Friday, Easter Monday, Early May, Spring, Summer, Christmas, Boxing Day (with substitute weekdays) | [GOV.UK: Bank holidays](https://www.gov.uk/bank-holidays) |
 
 Not confirmed:
 
@@ -221,12 +233,21 @@ Not confirmed:
   rounding. Tiny Tally rounds down.
 - Whether exempt purchases go in Box 7 isn't stated. The list of exclusions doesn't
   mention them, so they're included.
-- From memory, used as defaults or in the demo: printed brochures and flights
-  zero-rated, insurance exempt, the VAT due date of a month and 7 days, payments
-  on account dates.
 - **The VAT figures CSV hasn't been tried in any bridging software.** Each product
   has its own mapping, so check one before relying on it.
 
-Not built: submission to HMRC (the MTD VAT API needs HMRC's production credentials
-and fraud prevention headers), reverse charge, the Flat Rate Scheme, partial
-exemption, the VAT Annual Accounting Scheme, income tax (SA103).
+Not built: submission to HMRC (the MTD VAT and MTD ITSA APIs need HMRC's production
+credentials and fraud prevention headers), the Flat Rate Scheme, partial exemption,
+Scottish income tax bands, and the VAT Annual Accounting Scheme.
+
+## Singapore, Ireland, South Africa, and Generic / Other (Alpha / Custom)
+
+Added 2026-12-06. All three country profiles are in **Alpha** (`COUNTRY_STAGE`) until
+validated with real books and local accountants.
+
+| Country | Key rules implemented | Tables / modules |
+|---|---|---|
+| Singapore (`SG`) | SGD, 9% GST, IRAS GST Form F5 (Boxes 1 to 8), S$1,000,000 threshold, UEN / GST Reg No format check, due 1 month after period end, IRAS Form B reminder (18 April) | `src/shared/sg.ts`, `src/shared/profiles/sg.ts` |
+| Ireland (`IE`) | EUR, multi-rate VAT (23% / 13.5% / 9% / 4.8%), EU B2B reverse charge (`RC`/`RCS`), Revenue VAT3 (T1 to T4, E1/E2, ES1/ES2 for VIES), €42,500 services threshold, due 23rd via ROS, Form 11 reminder (31 October) | `src/shared/ie.ts`, `src/shared/vat.ts`, `src/shared/profiles/ie.ts` |
+| South Africa (`ZA`) | ZAR, 15% VAT, March to February tax year, SARS VAT201, R1,000,000 threshold, 10-digit VAT number starting with 4, last-business-day eFiling due dates, IRP6 provisional tax reminders (31 Aug, end of Feb) | `src/shared/za.ts`, `src/shared/profiles/za.ts` |
+| Other (`OTHER`) | Custom ISO 4217 currency, configurable tax name, rate, claimable toggle, and generic lockable tax summary | `src/shared/profiles/other.ts` |

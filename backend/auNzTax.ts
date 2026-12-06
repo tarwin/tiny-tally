@@ -8,7 +8,7 @@ import { getSettings } from './settings';
 import { holdingAccount } from './invoices';
 import { yearInputs, yearOf } from './taxYear';
 import { auIncomeTax, auTaxYear, bracketTax } from '../src/shared/auTaxYears';
-import { nzTaxYear } from '../src/shared/nzTaxYears';
+import { nzAccLevyEstimate, nzTaxYear } from '../src/shared/nzTaxYears';
 import { basDue, nzGstDue, paygDue, provisionalDue, terminalTaxDue, tparDue } from '../src/shared/dueDates';
 import { incomeYearOf, incomeYearRange } from '../src/shared/incomeYear';
 
@@ -219,6 +219,7 @@ export function provisionalTax(p: { year: number; today: string }, profit: Profi
   const y = yearProfit(from, to, p.today, profit);
   const withheld = taxWithheld(from, to);
   const incomeTax = bracketTax(Math.max(0, y.profit), rules.brackets);
+  const accLevy = nzAccLevyEstimate(y.profit, year, inputs.accWorkLevyPct ?? 0);
   const residual = Math.max(0, incomeTax - Math.round((withheld.total * (y.projected ? daysBetween(from, to) / Math.max(1, daysBetween(from, y.through)) : 1))));
   const method = inputs.provisionalMethod ?? 'standard';
   // Standard method: last year's residual income tax plus 5%, or two years ago plus 10% until last year's return is in.
@@ -253,6 +254,7 @@ export function provisionalTax(p: { year: number; today: string }, profit: Profi
     threshold: rules.provisionalThreshold,
     ...y,
     incomeTax,
+    accLevy,
     withheld,
     residual,
     provisional: yearTax,

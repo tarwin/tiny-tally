@@ -5,8 +5,10 @@
 // - US: Schedule C, mileage log, estimated tax, 1099-NEC, assets, sales tax, transactions.
 // - AU & NZ: Business schedule (P8) / IR10, car & trip log, PAYG / provisional tax,
 //   client WHT (NZ), TPAR (AU), assets bought, transactions.
-// - All other countries (GB, CA, IN, OTHER): Profit & Loss, Balance Sheet,
-//   Trial Balance, transactions.
+// - UK: SA103 summary, mileage log, assets bought, financial statements, transactions.
+// - Canada: T2125 summary, vehicle trips, T4A contractors, assets bought, financial statements, transactions.
+// - India: Section 44ADA summary, TDS receivable, financial statements, transactions.
+// - Other countries (SG, IE, ZA, OTHER): Profit & Loss, Balance Sheet, Trial Balance, transactions.
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Banner, Card, CardSection, Page, Select, toast } from '@octans/ui';
@@ -17,6 +19,8 @@ import {
   type BalanceSheet,
   type CarYear,
   type EstimatedTaxReport,
+  type In44adaReport,
+  type InTdsReport,
   type IncomeReturnReport,
   type Nec1099Report,
   type OtherMovement,
@@ -25,6 +29,7 @@ import {
   type ProvisionalReport,
   type SalesTaxReport,
   type ScheduleCReport,
+  type T4aReport,
   type TparReport,
   type TrialBalance,
   type TripList,
@@ -37,6 +42,7 @@ import { printElement } from '../lib/print';
 import { booksProfile, session } from '../lib/session';
 import type { Cell } from '../shared/csv';
 import { incomeYearLabel, incomeYearOf, incomeYearRange } from '../shared/incomeYear';
+import { ukIncomeTaxEstimate } from '../shared/ukTaxYears';
 
 const router = useRouter();
 const books = computed(() => session.books!);
@@ -44,7 +50,11 @@ const profile = computed(() => booksProfile());
 const country = computed(() => books.value.country);
 const us = computed(() => country.value === 'US');
 const au = computed(() => country.value === 'AU');
+const gb = computed(() => country.value === 'GB');
+const ca = computed(() => country.value === 'CA');
+const ind = computed(() => country.value === 'IN');
 const auNz = computed(() => country.value === 'AU' || country.value === 'NZ');
+const hasIncomeSchedule = computed(() => auNz.value || gb.value || ca.value);
 const money = (v: number) => formatMoney(v, books.value.currency);
 const dist = (tenths: number) => (tenths / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
 const ys = computed(() => books.value.fiscalYearStart);
@@ -72,14 +82,19 @@ const sales = ref<SalesTaxReport | null>(null);
 const trips = ref<TripList | null>(null);
 const usAssets = ref<OtherMovement[]>([]);
 
-// AU / NZ data
+// AU / NZ / GB / CA shared income-schedule data
 const ret = ref<IncomeReturnReport | null>(null);
 const car = ref<CarYear | null>(null);
 const instalments = ref<PaygReport | ProvisionalReport | null>(null);
 const tpar = ref<TparReport | null>(null);
+const t4a = ref<T4aReport | null>(null);
 const auNzAssets = ref<{ limit: number; assets: AssetBought[]; writeOff: number; depreciate: number } | null>(null);
 
-// General financial statements (GB, CA, IN, OTHER)
+// India data
+const inTds = ref<InTdsReport | null>(null);
+const in44 = ref<In44adaReport | null>(null);
+
+// General financial statements (GB, CA, IN, SG, IE, ZA, OTHER)
 const pnl = ref<ProfitAndLoss | null>(null);
 const bs = ref<BalanceSheet | null>(null);
 const tb = ref<TrialBalance | null>(null);
@@ -121,14 +136,26 @@ async function load() {
       tpar.value = d;
       auNzAssets.value = e;
     } else {
-      const [pl, b, trial] = await Promise.all([
+      const [pl, b, trial, incRet, carYr, assetsB, t4aRep, tdsRep, p44Rep] = await Promise.all([
         api.profitAndLoss({ ...range.value, basis }),
         api.balanceSheet(range.value.to, range.value.from),
         api.trialBalance(range.value.to),
+        gb.value || ca.value ? api.incomeReturnReport({ ...range.value, basis }) : Promise.resolve(null),
+        gb.value || ca.value ? api.carYear(year.value) : Promise.resolve(null),
+        gb.value || ca.value ? api.assetsBought(range.value) : Promise.resolve(null),
+        ca.value ? api.t4aReport({ year: year.value }) : Promise.resolve(null),
+        ind.value ? api.inTdsReport(range.value) : Promise.resolve(null),
+        ind.value ? api.in44adaReport({ year: year.value }) : Promise.resolve(null),
       ]);
       pnl.value = pl;
       bs.value = b;
       tb.value = trial;
+      ret.value = incRet;
+      car.value = carYr;
+      auNzAssets.value = assetsB;
+      t4a.value = t4aRep;
+      inTds.value = tdsRep;
+      in44.value = p44Rep;
     }
   } finally {
     loading.value = false;
@@ -141,12 +168,15 @@ const yearOver = computed(() => today() > range.value.to);
 const necNeeded = computed(() => nec.value?.payees.filter((p) => p.needsForm) ?? []);
 const withheld = computed(() => (!au.value && instalments.value ? (instalments.value as ProvisionalReport).withheld : null));
 const tparPaid = computed(() => tpar.value?.payees.filter((p) => p.gross) ?? []);
+const t4aOver = computed(() => t4a.value?.payees.filter((p) => p.overThreshold) ?? []);
+const ukEst = computed(() => (gb.value && ret.value ? ukIncomeTaxEstimate(ret.value.totals.net, year.value) : null));
 const carTotal = computed(() =>
   car.value && car.value.vehicles.every((v) => v.inputs.totalTenths)
     ? car.value.vehicles.reduce((t, v) => t + v.inputs.totalTenths!, 0)
     : 0,
 );
-const unmapped = computed(() => (us.value ? sc.value?.unmapped ?? [] : auNz.value ? ret.value?.unmapped ?? [] : []));
+const unmapped = computed(() => (us.value ? sc.value?.unmapped ?? [] : hasIncomeSchedule.value ? ret.value?.unmapped ?? [] : []));
+const unmappedTarget = computed(() => (au.value ? 'a P8 label' : gb.value ? 'an SA103 box' : ca.value ? 'a T2125 line' : 'an IR10 box'));
 
 // ---- CSV builders ----------------------------------------------------------------
 
@@ -277,6 +307,57 @@ async function saveFiles() {
         ...(auNzAssets.value?.assets ?? []).map((a) => [a.date, a.category, a.contact ?? '', a.memo ?? '', csvMoney(a.cost), a.writeOff ? 'Yes' : 'No']),
       ]]);
     } else if (pnl.value && bs.value && tb.value) {
+      if ((gb.value || ca.value) && ret.value) {
+        const r = ret.value;
+        files.push([gb.value ? 'SA103 summary' : 'T2125 summary', [
+          [gb.value ? 'Box' : 'Line', 'Description', 'Category', 'Amount'],
+          ...r.lines.flatMap((l) => [
+            ...l.categories.map((c) => [l.code, l.label, c.name, csvMoney(c.total)]),
+            ...l.notes.map((n) => [l.code, l.label, n, '']),
+            [l.code, l.label, 'Total', csvMoney(l.total)],
+          ]),
+          ['', 'Total income', '', csvMoney(r.totals.income)],
+          ['', 'Cost of sales', '', csvMoney(r.totals.costOfSales)],
+          ['', 'Total expenses', '', csvMoney(r.totals.expenses)],
+          ['', 'Net profit', '', csvMoney(r.totals.net)],
+        ]]);
+      }
+      if ((gb.value || ca.value) && car.value) {
+        const u = gb.value ? 'Miles' : 'Km';
+        files.push([gb.value ? 'Mileage log' : 'Trip log', [
+          ['Date', 'Purpose', 'From', 'To', 'Vehicle', u],
+          ...[...car.value.trips].reverse().map((t) => [t.date, t.purpose, t.fromPlace ?? '', t.toPlace ?? '', t.vehicle ?? '', (t.distanceTenths / 10).toFixed(1)]),
+          ['', `Business ${u.toLowerCase()}`, '', '', '', (car.value.distanceTenths / 10).toFixed(1)],
+        ]]);
+      }
+      if ((gb.value || ca.value) && auNzAssets.value?.assets.length) {
+        files.push(['Assets bought', [
+          ['Date', 'Category', 'From', 'Memo', 'Cost'],
+          ...auNzAssets.value.assets.map((a) => [a.date, a.category, a.contact ?? '', a.memo ?? '', csvMoney(a.cost)]),
+        ]]);
+      }
+      if (ca.value && t4a.value?.payees.length) {
+        files.push(['T4A contractors', [
+          ['Contractor', 'Legal name', 'SIN / BN', 'Address', 'Fees before tax (Box 048)', 'GST/HST', 'Total paid', 'Over $500'],
+          ...t4a.value.payees.map((p) => [p.name, p.legalName ?? '', p.tin ?? '', p.address ?? '', csvMoney(p.net), csvMoney(p.tax), csvMoney(p.gross), p.overThreshold ? 'Yes' : 'No']),
+        ]]);
+      }
+      if (ind.value && in44.value) {
+        files.push(['Section 44ADA summary', [
+          ['Metric', 'Amount'],
+          ['Gross receipts (accrual)', csvMoney(in44.value.grossReceipts)],
+          ['Cash receipts', csvMoney(in44.value.cashReceipts)],
+          ['Presumptive taxable profit (50%)', csvMoney(in44.value.presumptiveProfit)],
+          ['Actual P&L net profit', csvMoney(in44.value.actualProfit)],
+        ]]);
+      }
+      if (ind.value && inTds.value?.entries.length) {
+        files.push(['TDS receivable', [
+          ['Date', 'Client', 'GSTIN', 'Invoice', 'Details', 'TDS deducted'],
+          ...inTds.value.entries.map((e) => [e.date, e.contactName, e.gstin ?? '', e.invoiceNumber ?? '', e.memo ?? '', csvMoney(e.amount)]),
+          ['', 'Total', '', '', '', csvMoney(inTds.value.total)],
+        ]]);
+      }
       files.push(
         ['Profit and loss', pnlRows(pnl.value)],
         ['Balance sheet', balanceSheetRows(bs.value)],
@@ -318,7 +399,7 @@ async function saveFiles() {
     <Banner
       v-if="unmapped.length"
       status="warning"
-      :title="us ? 'Some categories aren\'t on a Schedule C line' : `Some categories aren't on ${au ? 'a P8 label' : 'an IR10 box'}`"
+      :title="us ? 'Some categories aren\'t on a Schedule C line' : `Some categories aren't on ${unmappedTarget}`"
       class="Gap"
     >
       <p>{{ unmapped.map((u) => u.name).join(', ') }}. Map them in Categories so they're counted in the right place.</p>
@@ -499,8 +580,77 @@ async function saveFiles() {
             </p>
           </template>
 
-          <!-- General year-end pack (GB, CA, IN, OTHER) -->
+          <!-- General + UK / CA / IN year-end pack -->
           <template v-else>
+            <template v-if="(gb || ca) && ret">
+              <h3>{{ gb ? 'Self-employment summary (SA103)' : 'Business statement (T2125)' }}</h3>
+              <table class="Report">
+                <tbody>
+                  <tr v-for="l in ret.lines.filter((x) => x.kind === 'income')" :key="l.key"><td class="Line">{{ l.code }}</td><td>{{ l.label }}</td><td class="num">{{ money(l.total) }}</td></tr>
+                  <tr class="Report__total"><td /><td>Total income</td><td class="num">{{ money(ret.totals.income) }}</td></tr>
+                  <tr v-if="ret.totals.costOfSales"><td /><td>Cost of sales</td><td class="num">{{ money(ret.totals.costOfSales) }}</td></tr>
+                  <tr v-for="l in ret.lines.filter((x) => x.kind === 'expense' && !x.costOfSales)" :key="l.key">
+                    <td class="Line">{{ l.code }}</td>
+                    <td>{{ l.label }}<span class="subdued Small"> · {{ [...l.categories.map((c) => c.name), ...l.notes].join(', ') }}</span></td>
+                    <td class="num">{{ money(l.total) }}</td>
+                  </tr>
+                  <tr class="Report__total"><td /><td>Total expenses</td><td class="num">{{ money(ret.totals.expenses) }}</td></tr>
+                  <tr class="Report__grand"><td /><td>Net profit or loss</td><td class="num">{{ money(ret.totals.net) }}</td></tr>
+                </tbody>
+              </table>
+              <p v-if="ukEst" class="subdued Small">
+                Rough UK tax estimate (England, Wales &amp; NI, sole income): Income Tax {{ money(ukEst.incomeTax) }} + Class 4 NIC {{ money(ukEst.class4Nic) }} = {{ money(ukEst.total) }}.
+              </p>
+            </template>
+
+            <template v-if="(gb || ca) && car">
+              <h3>{{ gb ? 'Mileage' : 'Vehicle trips' }}</h3>
+              <p v-if="!car.distanceTenths" class="subdued">No trips logged.</p>
+              <p v-else>
+                {{ dist(car.distanceTenths) }} business {{ gb ? 'miles' : 'km' }} in {{ car.trips.length }} trips.
+                At the {{ gb ? 'HMRC mileage rate' : 'CRA per-km rate' }}: {{ money(car.claim.deduction) }}.
+              </p>
+            </template>
+
+            <template v-if="ca && t4a">
+              <h3>T4A contractors (Box 048)</h3>
+              <p v-if="!t4aOver.length" class="subdued">No flagged contractors paid $500 or more this year.</p>
+              <table v-else class="Report">
+                <tbody>
+                  <tr v-for="p in t4aOver" :key="p.id">
+                    <td>{{ p.legalName ?? p.name }}<span v-if="p.missing.length" class="negative Small"> · missing {{ p.missing.join(', ') }}</span></td>
+                    <td class="num">{{ money(p.net) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </template>
+
+            <template v-if="ind && in44">
+              <h3>Section 44ADA presumptive taxation</h3>
+              <table class="Report">
+                <tbody>
+                  <tr><td>Gross receipts (accrual)</td><td class="num">{{ money(in44.grossReceipts) }}</td></tr>
+                  <tr><td>Cash receipts</td><td class="num">{{ money(in44.cashReceipts) }}</td></tr>
+                  <tr><td>Presumptive taxable profit (50%)</td><td class="num">{{ money(in44.presumptiveProfit) }}</td></tr>
+                  <tr class="Report__total"><td>Actual P&amp;L net profit</td><td class="num">{{ money(in44.actualProfit) }}</td></tr>
+                </tbody>
+              </table>
+            </template>
+
+            <template v-if="ind && inTds">
+              <h3>TDS receivable (Form 26AS / AIS)</h3>
+              <p v-if="!inTds.total" class="subdued">No TDS deductions recorded in this financial year.</p>
+              <table v-else class="Report">
+                <tbody>
+                  <tr v-for="c in inTds.byClient" :key="c.contactName">
+                    <td>{{ c.contactName }}<span v-if="c.gstin" class="subdued Small"> · {{ c.gstin }}</span></td>
+                    <td class="num">{{ money(c.tdsTotal) }}</td>
+                  </tr>
+                  <tr class="Report__total"><td>Total TDS deducted</td><td class="num">{{ money(inTds.total) }}</td></tr>
+                </tbody>
+              </table>
+            </template>
+
             <template v-if="pnl">
               <h3>Profit & Loss</h3>
               <table class="Report">
@@ -526,7 +676,7 @@ async function saveFiles() {
             </template>
 
             <p class="subdued Note">
-              Saving files exports Profit & Loss, Balance Sheet, Trial Balance and every transaction for the year as CSV files for your accountant.
+              Saving files exports {{ gb ? 'SA103, mileage, assets, ' : ca ? 'T2125, vehicle trips, T4A, assets, ' : ind ? 'Section 44ADA, TDS receivable, ' : '' }}Profit &amp; Loss, Balance Sheet, Trial Balance and every transaction for the year as CSV files for your accountant.
             </p>
           </template>
         </div>
