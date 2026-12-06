@@ -13,6 +13,8 @@ export type TaxCode = 'GST' | 'FRE' | 'EXP' | 'CAP' | 'INP' | 'NTR' | 'TAX' | 'N
 
 /** Marks categories that settle the indirect-tax liability account (GST/BAS/VAT/sales tax payments and refunds). */
 export const INDIRECT_TAX_KEY = 'indirect-tax-settlement';
+/** Canada: a tax category that pays or refunds provincial PST, RST or QST (the 'tax:provincial' account). */
+export const PROVINCIAL_TAX_KEY = 'provincial-tax-settlement';
 
 /** Semantic tax treatment, independent of the country's display name for the code. */
 export type TaxRole =

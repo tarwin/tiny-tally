@@ -60,26 +60,36 @@ export function formatMoney(minor: number, currency: string, display: CurrencyDi
     .join('');
 }
 
-/** "1,234.5" → 123450 (for a 2-digit currency). Returns null if unparseable. */
+/** "1,234.5" → 123450 (for a 2-digit currency). Returns null if unparseable or finer than the currency allows. */
 export function parseMoney(input: string | number | null | undefined, currency: string): number | null {
   if (input === null || input === undefined) return null;
   const core = amountText(String(input));
   if (core === null) return null;
   const s = core.replace(/[^\d.,-]/g, '');
   if (s === '' || s === '-' || !/\d/.test(s)) return null;
-  // Treat the last , or . as the decimal point only if 1–3 digits follow it
-  // and it isn't the only kind of separator used as thousands grouping.
+  // The last , or . is the decimal point if it occurs once and the digits after
+  // it fit the currency, as in import/parse.ts parseAmount: "1,234" is a
+  // thousands group, and "1500.00" in yen is still a decimal point.
+  const digits = minorDigits(currency);
   const lastSep = Math.max(s.lastIndexOf('.'), s.lastIndexOf(','));
+  const sepChar = lastSep >= 0 ? s[lastSep] : '';
+  const fracLen = lastSep >= 0 ? s.length - lastSep - 1 : 0;
+  const isDecimal =
+    lastSep >= 0 &&
+    s.indexOf(sepChar) === lastSep &&
+    fracLen > 0 &&
+    (digits === 0 ? fracLen <= 2 : fracLen <= digits && !(fracLen === 3 && sepChar === ',' && !s.includes('.')));
   let whole = s;
   let frac = '';
-  if (lastSep >= 0 && s.length - lastSep - 1 <= minorDigits(currency) && s.length - lastSep - 1 > 0) {
+  if (isDecimal) {
     whole = s.slice(0, lastSep);
     frac = s.slice(lastSep + 1);
   }
+  // More precision than the currency has (¥1500.5): refuse rather than guess.
+  if (/[1-9]/.test(frac.slice(digits))) return null;
   const negative = whole.includes('-');
   whole = whole.replace(/[^\d]/g, '') || '0';
-  const digits = minorDigits(currency);
-  const minor = Number(whole) * 10 ** digits + Number((frac + '000').slice(0, digits) || 0);
+  const minor = Number(whole) * 10 ** digits + Number(frac.slice(0, digits).padEnd(digits, '0') || 0);
   if (!Number.isFinite(minor)) return null;
   return negative ? -minor : minor;
 }

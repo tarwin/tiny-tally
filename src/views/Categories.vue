@@ -18,7 +18,8 @@ import { CLASS_INFO, classOptions } from '../lib/categoryClass';
 import { useFillHeight } from '../lib/fillHeight';
 import { onBooksChanged } from '../lib/live';
 import { booksProfile, booksTax, session } from '../lib/session';
-import { INDIRECT_TAX_KEY, taxCodeLabel, taxCodeOr, taxCodesFor, tracksTax } from '../shared/tax';
+import { INDIRECT_TAX_KEY, PROVINCIAL_TAX_KEY, taxCodeLabel, taxCodeOr, taxCodesFor, tracksTax } from '../shared/tax';
+import { caProvTax } from '../shared/canada';
 import { SCHEDULE_C_LINES, SCHEDULE_C_MAP } from '../shared/scheduleC';
 import { incomeReturnFor } from '../shared/incomeReturnLines';
 
@@ -66,6 +67,8 @@ const columns = computed<DataTableColumnType[]>(() => [
             ? instalmentWord.value
             : v === INDIRECT_TAX_KEY
             ? `${booksProfile().tax?.name ?? 'Tax'} settlement`
+            : v === PROVINCIAL_TAX_KEY
+            ? `${provTax.value?.name ?? 'Provincial tax'} settlement`
             : row.class !== 'pnl'
             ? ''
             : `${lineText(v)}${row.lineGuessed ? ' (guessed: check)' : ''}`,
@@ -105,6 +108,11 @@ const instalmentWord = computed(() => ({ US: 'Estimated tax payments (Form 1040-
 const isIndirectSettlement = computed(() => form.value.reportLine === INDIRECT_TAX_KEY);
 function setIndirectTax(on: boolean) {
   form.value.reportLine = on ? INDIRECT_TAX_KEY : form.value.reportLine === INDIRECT_TAX_KEY ? null : form.value.reportLine;
+}
+/** Canada with provincial tax on: PST, RST or QST payments clear their own account. */
+const provTax = computed(() => (session.books?.country === 'CA' && session.books.provTaxEnabled ? caProvTax(session.books.homeState) : null));
+function setProvincialTax(on: boolean) {
+  form.value.reportLine = on ? PROVINCIAL_TAX_KEY : form.value.reportLine === PROVINCIAL_TAX_KEY ? null : form.value.reportLine;
 }
 function setEstimatedTax(on: boolean) {
   form.value.reportLine = on ? 'estimated-tax' : form.value.reportLine === 'estimated-tax' ? null : form.value.reportLine;
@@ -298,6 +306,14 @@ const maxHeight = useFillHeight(tableBox);
               @update:model-value="setIndirectTax"
             />
             <p class="subdued Hint">Clears the {{ booksProfile().tax!.account }} balance on your Balance Sheet.</p>
+          </template>
+          <template v-if="form.class === 'tax' && (provTax || form.reportLine === PROVINCIAL_TAX_KEY)">
+            <ToggleSwitch
+              :model-value="form.reportLine === PROVINCIAL_TAX_KEY"
+              :label="`${provTax?.name ?? 'Provincial tax'} ${form.kind === 'income' ? 'refunds' : 'payments'} go here`"
+              @update:model-value="setProvincialTax"
+            />
+            <p class="subdued Hint">Clears the {{ provTax?.name ?? 'provincial tax' }} balance on your Balance Sheet.</p>
           </template>
           <template v-if="instalmentWord && form.class === 'tax' && form.kind === 'expense'">
             <ToggleSwitch

@@ -7,10 +7,11 @@ import { looksLikeOfx, parseOfx } from './import/ofx';
 import { booksDateOrder, detectDateOrder, parseCsv } from './import/parse';
 import { readXlsx } from './import/xlsx';
 import { hashRef } from '../shared/import';
+import { currencyDigits } from '../shared/currency';
 
 export interface StatementLine {
   date: string;
-  /** cents; + money in, − money out (from the account's side, as in ReconcileRow.signed) */
+  /** minor units; + money in, − money out (from the account's side, as in ReconcileRow.signed) */
   signed: number;
   memo: string;
 }
@@ -18,10 +19,11 @@ export interface StatementLine {
 /** Banks often post a day or two after the transaction date. */
 const NEAR_DAYS = 3;
 
-export async function readStatement(path: string, country: string): Promise<{ name: string; lines: StatementLine[] }> {
+export async function readStatement(path: string, country: string, currency: string): Promise<{ name: string; lines: StatementLine[] }> {
   const file = await api.readImportFile(path);
+  const digits = currencyDigits(currency);
   let batch;
-  if (!file.base64 && looksLikeOfx(file.text)) batch = parseOfx(file.text);
+  if (!file.base64 && looksLikeOfx(file.text)) batch = parseOfx(file.text, digits);
   else {
     const rows = file.base64 ? await readXlsx(Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0))) : parseCsv(file.text);
     // Use the columns picked the last time this bank's file was imported.
@@ -29,7 +31,7 @@ export async function readStatement(path: string, country: string): Promise<{ na
     const key = head.some((c) => /[a-z]/i.test(c)) ? `csv-mapping:${hashRef(...head.map((c) => c.trim().toLowerCase()))}` : null;
     const saved = key ? await api.getPref<{ bank: BankMapping | null }>(key).catch(() => null) : null;
     const mapping = saved?.bank ?? guessBankMapping(rows, detectDateOrder(rows.slice(0, 200).flat(), booksDateOrder(country)));
-    batch = csvToBatch(rows, mapping, 'statement', file.name);
+    batch = csvToBatch(rows, mapping, 'statement', file.name, digits);
   }
   const lines = batch.entries.map((e) => ({ date: e.date, signed: e.kind === 'income' ? e.amount : -e.amount, memo: e.memo ?? '' }));
   if (!lines.length) throw new Error("Couldn't find any transactions in that file.");

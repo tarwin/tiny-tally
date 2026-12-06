@@ -20,7 +20,7 @@ import { all, getBooks } from './db';
 import { SYSTEM_ACCOUNTS, journalLinesTo } from './journals';
 import { booksProfile, getSettings } from './settings';
 import { caProvTax } from '../src/shared/canada';
-import { INDIRECT_TAX_KEY } from '../src/shared/tax';
+import { INDIRECT_TAX_KEY, PROVINCIAL_TAX_KEY } from '../src/shared/tax';
 
 export type LedgerType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
 
@@ -72,8 +72,9 @@ function chart() {
   for (const c of cats) {
     let acct: LedgerAccount;
     if (c.class === 'pnl') acct = { key: `cat:${c.id}`, name: c.name, type: c.kind, group: c.kind === 'income' ? 'Income' : 'Expenses' };
-    else if (c.class === 'tax' && (c.reportLine === 'provincial-tax-settlement' || /\b(pst|qst|rst)\b/i.test(c.name))) acct = PROV;
-    else if (c.class === 'tax' && (c.reportLine === INDIRECT_TAX_KEY || /gst|bas|vat|sales tax/i.test(c.name))) acct = GST;
+    // Settlements are marked on the category (v29, v33), not guessed from its name.
+    else if (c.class === 'tax' && c.reportLine === PROVINCIAL_TAX_KEY) acct = PROV;
+    else if (c.class === 'tax' && c.reportLine === INDIRECT_TAX_KEY) acct = GST;
     else if (c.class === 'tax') acct = { key: `cat:${c.id}`, name: c.name, type: 'asset', group: 'Tax paid in advance' };
     else if (c.class === 'loan') acct = { key: 'loans', name: 'Loans', type: 'liability', group: 'Loans' };
     else if (c.class === 'owner') acct = { key: `cat:${c.id}`, name: c.name, type: 'equity', group: 'Equity' };

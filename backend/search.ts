@@ -2,15 +2,21 @@
 // Pages and actions are matched in the page; this covers what's in the books.
 import { all, getBooks } from './db';
 import { listEntries } from './entries';
+import { getSettings } from './settings';
+import { currencyDigits } from '../src/shared/currency';
 
 const EACH = 6;
 
-/** '1,234.50', '$1234.5', '1234' → cents, or null if it isn't an amount. */
-function amountOf(text: string) {
-  const s = text.replace(/^[A-Z]{0,3}\$|[\s,]/gi, '');
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
-  const cents = Math.round(Number(s) * 100);
-  return cents > 0 ? cents : null;
+/** '1,234.50', '$1234.5', '¥1500', '1234' → minor units of the books' currency, or null if it isn't an amount. */
+export function amountOf(text: string, digits: number) {
+  const s = text.replace(/^[A-Z]{0,3}[$€£¥₹]|[\s,]/giu, '');
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(s);
+  if (!m) return null;
+  const frac = m[2] ?? '';
+  // Finer than the currency allows ('1500.5' in yen) isn't an amount in these books.
+  if (/[1-9]/.test(frac.slice(digits))) return null;
+  const minor = Number(m[1]) * 10 ** digits + Number(frac.slice(0, digits).padEnd(digits, '0') || 0);
+  return minor > 0 ? minor : null;
 }
 
 export function search(query: string) {
@@ -18,7 +24,7 @@ export function search(query: string) {
   if (!text) return { entries: [], documents: [], contacts: [], accounts: [], categories: [] };
   const { db } = getBooks();
   const like = '%' + text.replace(/[\\%_]/g, (m) => '\\' + m) + '%';
-  const amount = amountOf(text);
+  const amount = amountOf(text, currencyDigits(getSettings().currency));
 
   // Typing an amount finds that amount; anything else searches the words.
   const byAmount = amount ? listEntries({ amount, limit: EACH }).rows : [];

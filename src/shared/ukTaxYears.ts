@@ -13,6 +13,8 @@ export interface UkTaxYear {
   wfhBands: { minHoursPerMonth: number; pencePerMonth: number }[];
   /** Annual Investment Allowance (pence): 100% upfront up to £1,000,000. */
   aiaLimit: number;
+  /** Main pool writing-down allowance, % a year: 18%, then 14% from 6 April 2026. Special rate pool stays 6%. */
+  mainPoolWdaPct: number;
   /** Small pools write-off threshold (pence): £1,000. */
   smallPoolLimit: number;
   /** VAT registration threshold (pence): £90,000 from 1 April 2024. */
@@ -38,6 +40,7 @@ const COMMON: Omit<UkTaxYear, 'year'> = {
     { minHoursPerMonth: 25, pencePerMonth: 1_000 },
   ],
   aiaLimit: 100_000_000,
+  mainPoolWdaPct: 18,
   smallPoolLimit: 100_000,
   vatThreshold: 9_000_000,
   personalAllowance: 1_257_000,
@@ -57,7 +60,9 @@ const COMMON: Omit<UkTaxYear, 'year'> = {
 export const UK_TAX_YEARS: Record<number, UkTaxYear> = {
   2025: { ...COMMON, year: 2025 },
   2026: { ...COMMON, year: 2026 },
-  2027: { ...COMMON, year: 2027 },
+  // Autumn Budget 2025: main rate cut to 14% from 6 April 2026 (income tax).
+  // The new 40% first-year allowance (from 1 January 2026) isn't modelled.
+  2027: { ...COMMON, year: 2027, mainPoolWdaPct: 14, checked: '2026-12-06' },
 };
 
 const YEARS = Object.keys(UK_TAX_YEARS).map(Number).sort((a, b) => a - b);

@@ -130,7 +130,7 @@ Business entertainment starts as *Exempt or no VAT to reclaim*, so it stays out 
 
 Accrual is the usual basis. Switch to Cash only if you're on HMRC's Cash Accounting Scheme. The Flat Rate Scheme and partial exemption aren't worked out.
 
-**Self Assessment (SA103), mileage and Capital Allowances**: **Self-employment (SA103)** maps your categories to SA103 boxes with simplified working-from-home rates and a rough Income Tax + Class 4 NIC estimate. **Mileage** applies HMRC's 45p/25p AMAP rates, and **Assets** calculates AIA (100%), Main Pool (18%), Special Rate Pool (6%), and the £1,000 small-pool write-off. Turn on **Making Tax Digital for Income Tax** in Settings to add quarterly MTD ITSA reminders (7 Aug, 7 Nov, 7 Feb, 7 May) alongside 31 January and 31 July Self Assessment dates.
+**Self Assessment (SA103), mileage and Capital Allowances**: **Self-employment (SA103)** maps your categories to SA103 boxes with simplified working-from-home rates and a rough Income Tax + Class 4 NIC estimate. **Mileage** applies HMRC's 45p/25p AMAP rates, and **Assets** calculates AIA (100%), Main Pool (18%, 14% from 6 April 2026), Special Rate Pool (6%), and the £1,000 small-pool write-off. Turn on **Making Tax Digital for Income Tax** in Settings to add quarterly MTD ITSA reminders (7 Aug, 7 Nov, 7 Feb, 7 May) alongside 31 January and 31 July Self Assessment dates.
 
 ## Singapore, Ireland, South Africa and Other countries
 

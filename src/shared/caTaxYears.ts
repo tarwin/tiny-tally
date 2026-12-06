@@ -28,7 +28,7 @@ const COMMON = {
 export const CA_TAX_YEARS: Record<number, CaTaxYear> = {
   2024: { ...COMMON, year: 2024, kmFirst: 700, kmAfter: 640 },
   2025: { ...COMMON, year: 2025, kmFirst: 720, kmAfter: 660 },
-  2026: { ...COMMON, year: 2026, kmFirst: 720, kmAfter: 660 },
+  2026: { ...COMMON, year: 2026, kmFirst: 730, kmAfter: 670, checked: '2026-12-06' },
 };
 
 const YEARS = Object.keys(CA_TAX_YEARS).map(Number).sort((a, b) => a - b);
@@ -47,8 +47,8 @@ export function caTaxYear(year: number): { rules: CaTaxYear; status: 'checked' |
 export function caDefaultQuickRatePpm(province: string | null | undefined): number {
   switch (province) {
     case 'ON': return 88_000; // 8.8%
-    case 'NB': case 'NL': case 'PE': return 105_000; // 10.5%
-    case 'NS': return 97_000; // ~9.7% (reflecting 14% HST from Apr 2025)
+    case 'NB': case 'NL': case 'PE': return 100_000; // 10.0% (15% HST)
+    case 'NS': return 94_000; // 9.4% (14% HST from 1 April 2025)
     default: return 36_000; // 3.6% in 5% GST provinces/territories
   }
 }

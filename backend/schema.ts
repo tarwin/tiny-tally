@@ -896,4 +896,18 @@ export const migrations: string[] = [
   );
   CREATE INDEX entry_line_taxes_entry ON entry_line_taxes (entry_id);
   `,
+  // v33: the ledger stops guessing settlement accounts from category names.
+  // Mark what the old name check caught and v29 missed: Canadian PST/RST/QST
+  // payments (to the provincial tax account) and HST payments. Whole words only.
+  `
+  UPDATE categories SET report_line = 'provincial-tax-settlement'
+    WHERE class = 'tax' AND (report_line IS NULL OR report_line = 'indirect-tax-settlement')
+      AND (SELECT value FROM meta WHERE key = 'country') = 'CA'
+      AND (' ' || lower(replace(replace(replace(name, '/', ' '), '-', ' '), '&', ' ')) || ' ' LIKE '% pst %'
+        OR ' ' || lower(replace(replace(replace(name, '/', ' '), '-', ' '), '&', ' ')) || ' ' LIKE '% qst %'
+        OR ' ' || lower(replace(replace(replace(name, '/', ' '), '-', ' '), '&', ' ')) || ' ' LIKE '% rst %');
+  UPDATE categories SET report_line = 'indirect-tax-settlement'
+    WHERE class = 'tax' AND report_line IS NULL
+      AND ' ' || lower(replace(replace(replace(name, '/', ' '), '-', ' '), '&', ' ')) || ' ' LIKE '% hst %';
+  `,
 ];

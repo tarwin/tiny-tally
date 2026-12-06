@@ -122,7 +122,7 @@ import {
 import { COUNTRIES, isCountry, type Country } from '../src/shared/countries';
 import type { ImportPlan } from '../src/shared/import';
 import { moveOldData } from './movedData';
-import { INDIRECT_TAX_KEY, taxCodeOr, type TaxCode } from '../src/shared/tax';
+import { INDIRECT_TAX_KEY, PROVINCIAL_TAX_KEY, taxCodeOr, type TaxCode } from '../src/shared/tax';
 import { HANDOFF_EXT, parseInvoiceHandoff } from '../src/shared/invoiceHandoff';
 import { archiveTaxRate, estimatedTax, listTaxRates, nec1099Report, nexusReport, saveTaxRate, type TaxRateInput } from './usTax';
 import { carYear, deleteTrip, listTrips, saveTrip, type TripInput } from './trips';
@@ -715,9 +715,10 @@ export const api: Record<string, TinyApiHandler> = {
     // Only P&L categories land on Schedule C.
     const line =
       // A tax category can hold income tax instalments (US estimated tax, PAYG, provisional)
-      // or indirect-tax settlements (GST, BAS, VAT, sales tax payments and refunds).
+      // or indirect-tax settlements (GST, BAS, VAT, sales tax payments and refunds;
+      // in Canada, provincial PST/RST/QST separately).
       klass === 'tax'
-        ? (reportLine === INDIRECT_TAX_KEY || (kind === 'expense' && reportLine === ESTIMATED_TAX_KEY) ? reportLine : null)
+        ? (reportLine === INDIRECT_TAX_KEY || (country === 'CA' && reportLine === PROVINCIAL_TAX_KEY) || (kind === 'expense' && reportLine === ESTIMATED_TAX_KEY) ? reportLine : null)
       : klass !== 'pnl' ? null
       : country === 'US' ? ((isScheduleCKey(reportLine) && SCHEDULE_C_MAP[reportLine].kind === kind) || (reportLine === 'form-4797' && kind === 'income') ? reportLine : null)
       : isReturnLine(country, reportLine, kind) ? reportLine : null;
