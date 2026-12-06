@@ -23,6 +23,7 @@ import { openBooksAt, pickAndOpenBooks, refreshSession } from '../lib/books';
 import { today } from '../lib/dates';
 import { joinYearStart, splitYearStart, YEAR_START_DAYS } from '../lib/periods';
 import { COUNTRIES, COUNTRY_OPTIONS, COUNTRY_STAGE, STAGE_HELP, STAGE_LABEL, type Country } from '../shared/countries';
+import { WORLD_CURRENCIES } from '../shared/currency';
 import { CA_OTHER_TAX } from '../shared/canada';
 import { CA_PROVINCE_OPTIONS } from '../lib/worldOptions';
 import { MONTHS, session } from '../lib/session';
@@ -61,8 +62,11 @@ const country = ref<Country | null>(null);
 const countryError = ref<string | null>(null);
 const profile = computed(() => (country.value ? COUNTRIES[country.value] : null));
 const fiscalYearStart = ref('01-01');
+const currency = ref('EUR');
+const taxName = ref('VAT');
+const taxClaimable = ref(true);
 const taxEnabled = ref(true);
-/** US sales tax: the person's rate, as a percent. */
+/** US, IN, or OTHER: the person's rate, as a percent. */
 const taxRate = ref('');
 const rateError = ref<string | null>(null);
 const taxId = ref('');
@@ -70,19 +74,33 @@ const taxId = ref('');
 const homeState = ref('');
 const provinceError = ref<string | null>(null);
 const demoing = ref(false);
-/** Alphabetical by name, as in the Country list. */
-const DEMO_COUNTRIES = [...COUNTRY_OPTIONS].sort((a, b) => a.label.localeCompare(b.label));
+type DemoCountry = Exclude<Country, 'OTHER'>;
+/** Alphabetical by name, excluding Generic / Other. */
+const DEMO_COUNTRIES = COUNTRY_OPTIONS
+  .filter((c): c is (typeof COUNTRY_OPTIONS)[number] & { value: DemoCountry } => c.value !== 'OTHER')
+  .sort((a, b) => a.label.localeCompare(b.label));
 const pickingDemo = ref(false);
 type Stage = keyof typeof STAGE_LABEL;
-/** Beta in the calm colour, alpha in the one that asks for care. */
-const stageStatus = (stage: Stage) => (stage === 'beta' ? 'info' : 'attention');
-const demoChoice = ref<Country | null>(null);
+/** Beta and Custom in the calm colour, alpha in the one that asks for care. */
+const stageStatus = (stage: Stage) => (stage === 'alpha' ? 'attention' : 'info');
+const demoChoice = ref<DemoCountry | null>(null);
+
+const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' });
+const currencyOptions = WORLD_CURRENCIES.map((code) => ({
+  value: code,
+  label: `${code} · ${currencyNames.of(code) ?? code}`,
+})).sort((a, b) => a.value.localeCompare(b.value));
 
 watch(country, (c) => {
   if (c) fiscalYearStart.value = COUNTRIES[c].fiscalYearStart;
-  // Most US sole traders sell services and don't collect sales tax.
-  if (c) taxEnabled.value = COUNTRIES[c].tax?.report !== 'us-sales-tax';
-  // Pre-fill India's standard 18% GST rate; US has no national default.
+  // Most US sole traders sell services and don't collect sales tax; Other starts with tax off until configured.
+  if (c) taxEnabled.value = c !== 'US' && c !== 'OTHER';
+  if (c === 'OTHER') {
+    currency.value = 'EUR';
+    taxName.value = 'VAT';
+    taxClaimable.value = true;
+  }
+  // Pre-fill India's standard 18% GST rate; US and Other have no national default.
   taxRate.value = c && COUNTRIES[c].tax?.rateEditable && COUNTRIES[c].tax!.defaultRatePpm
     ? ratePercent(COUNTRIES[c].tax!.defaultRatePpm)
     : '';
@@ -140,7 +158,9 @@ async function create() {
   const askRate = !!profile.value?.tax?.rateEditable && taxEnabled.value;
   const ppm = askRate ? parseRate(taxRate.value) : null;
   rateError.value = askRate && ppm === null
-    ? (country.value === 'IN' ? 'Enter a GST rate between 0% and 50%, like 18.' : 'Enter your sales tax rate, like 8.875.')
+    ? (country.value === 'IN' ? 'Enter a GST rate between 0% and 50%, like 18.'
+      : country.value === 'OTHER' ? 'Enter a tax rate between 0% and 50%, like 20.'
+      : 'Enter your sales tax rate, like 8.875.')
     : null;
   provinceError.value = country.value === 'CA' && taxEnabled.value && !homeState.value ? 'Choose your province or territory.' : null;
   if (nameError.value || !country.value || rateError.value || provinceError.value) return;
@@ -154,6 +174,7 @@ async function create() {
       name: name.value.trim(),
       tradingName: tradingName.value.trim() || undefined,
       country: country.value,
+      ...(country.value === 'OTHER' ? { currency: currency.value, taxName: taxName.value.trim() || 'Tax', taxClaimable: taxClaimable.value } : {}),
       fiscalYearStart: fiscalYearStart.value,
       taxEnabled: !!profile.value?.tax && taxEnabled.value,
       ...(ppm !== null ? { taxRatePpm: ppm } : {}),
@@ -173,7 +194,7 @@ function closeDemoPicker() {
   if (!demoing.value) pickingDemo.value = false;
 }
 
-async function tryDemo(demoCountry: Country) {
+async function tryDemo(demoCountry: DemoCountry) {
   demoChoice.value = demoCountry;
   demoing.value = true;
   try {
@@ -262,7 +283,7 @@ function shortPath(path: string) {
               placeholder="Choose…"
               required
               :error="countryError ?? undefined"
-              :help-text="profile && country ? `${profile.summary} Amounts are in ${profile.currency}. This can't be changed later. ${STAGE_HELP[COUNTRY_STAGE[country]]}` : 'Sets the currency and tax rules.'"
+              :help-text="profile && country ? (profile.currencyEditable ? `${profile.summary} ${STAGE_HELP[COUNTRY_STAGE[country]]}` : `${profile.summary} Amounts are in ${profile.currency}. This can't be changed later. ${STAGE_HELP[COUNTRY_STAGE[country]]}`) : 'Sets the currency and tax rules.'"
             >
               <template #option="{ option }">
                 <span class="CountryOption">
@@ -282,11 +303,44 @@ function shortPath(path: string) {
               </template>
             </Select>
             <template v-if="profile">
+              <Select
+                v-if="profile.currencyEditable"
+                v-model="currency"
+                label="Currency"
+                :options="currencyOptions"
+                searchable
+                help-text="Can't be changed later."
+              />
               <FormLayoutGroup>
                 <Select v-model="fyMonth" label="Financial year starts" :options="monthOptions" />
                 <Select v-model="fyDay" label="Day" :options="YEAR_START_DAYS" />
               </FormLayoutGroup>
               <ToggleSwitch v-if="profile.tax" v-model="taxEnabled" :label="profile.tax.registered.label" :help-text="profile.tax.registered.help" />
+              <template v-if="country === 'OTHER' && taxEnabled">
+                <FormLayoutGroup>
+                  <TextField
+                    v-model="taxName"
+                    label="Tax name"
+                    placeholder="e.g. VAT, GST, Sales tax"
+                    help-text="Shown on invoices and reports."
+                  />
+                  <TextField
+                    v-model="taxRate"
+                    :label="`${taxName.trim() || 'Tax'} rate`"
+                    suffix="%"
+                    inputmode="decimal"
+                    placeholder="e.g. 20"
+                    required
+                    :error="rateError"
+                    help-text="You can change it in Settings."
+                  />
+                </FormLayoutGroup>
+                <ToggleSwitch
+                  v-model="taxClaimable"
+                  label="Claim back tax paid on purchases"
+                  help-text="Turn on for VAT or GST systems. Turn off for sales tax only charged on sales."
+                />
+              </template>
               <Select
                 v-if="country === 'CA' && taxEnabled"
                 v-model="homeState"
@@ -298,7 +352,7 @@ function shortPath(path: string) {
                 :help-text="CA_OTHER_TAX[homeState] ? `Tiny Tally tracks GST/HST only. ${CA_OTHER_TAX[homeState]} isn't tracked here, so keep it separately if you're registered for it.` : 'Where the business is. Purchases start at this rate.'"
               />
               <TextField
-                v-if="profile.tax?.rateEditable && taxEnabled"
+                v-if="profile.tax?.rateEditable && country !== 'OTHER' && taxEnabled"
                 v-model="taxRate"
                 :label="country === 'IN' ? 'GST rate' : 'Sales tax rate'"
                 suffix="%"

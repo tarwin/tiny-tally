@@ -11,12 +11,13 @@
 // invoice (credit_allocations, no money moves) or refunded (a payment out).
 import { all, getBooks, one, run } from './db';
 import { changedSince } from './entries';
-import { assertUnlocked, getSettings, updateSettings, type BooksSettings } from './settings';
+import { assertUnlocked, booksProfile, getSettings, updateSettings, type BooksSettings } from './settings';
 import { TAX_CODE_MAP, evenTax, lineRateOr, lineTotals, sumTotals, taxCodeOr, type TaxCode } from '../src/shared/tax';
 import { carryingValue, currencyDigits, foreignBalance, isCurrency, toBooks } from '../src/shared/currency';
 import { EXPORT_PLACE, gstNumberError, gstSplit, gstinState, isInState, placeFor } from '../src/shared/india';
 import { isCaProvince } from '../src/shared/canada';
 import { countryProfile, defaultLineRate } from '../src/shared/countries';
+import { hasYearToken, resolvePrefix } from '../src/shared/numbering';
 import { normaliseLayout } from '../src/shared/templateLayout';
 import { defaultTradingNameId, resolveTradingName, senderFor, snapshotOf } from './tradingNames';
 import { resolveTaxRate } from './usTax';
@@ -226,32 +227,59 @@ function numberRun(type: DocType, tradingNameId: number | null) {
 }
 
 const format = (prefix: string, n: number) => prefix + String(n).padStart(4, '0');
+const todayIso = () => new Date().toISOString().slice(0, 10);
+
+/**
+ * Resolves a run's prefix template for `date`. When annual resets are turned on
+ * and the prefix contains a year token ({YYYY}, {YY}, {FY}, {FY4}), the sequence
+ * starts at 1 for each distinct resolved prefix (continuing after the highest
+ * existing number with that prefix).
+ */
+function resolvedRun(type: DocType, tradingNameId: number | null, date?: string) {
+  const s = getSettings();
+  const r = numberRun(type, tradingNameId);
+  const d = date && DATE.test(date) ? date : todayIso();
+  const prefix = resolvePrefix(r.prefix, d, s.fiscalYearStart);
+  const perYear = s.resetNumberingYearly && hasYearToken(r.prefix);
+  return { ...r, rawPrefix: r.prefix, prefix, perYear };
+}
 
 /** The run's next number, skipping any already taken (typed by hand, or another run with the same prefix). */
-function firstFree(r: { prefix: string; next: number }) {
+function firstFree(r: { prefix: string; next: number; perYear?: boolean }) {
   const { db } = getBooks();
   let n = r.next;
+  if (r.perYear) {
+    // Find the highest numeric suffix already used for this year's prefix, starting from 1.
+    const esc = r.prefix.replace(/[\\%_]/g, (m) => '\\' + m);
+    const rows = all<{ number: string }>(db, `SELECT number FROM invoices WHERE number LIKE ? ESCAPE '\\'`, `${esc}%`);
+    let max = 0;
+    for (const row of rows) {
+      const tail = row.number.slice(r.prefix.length);
+      if (/^\d+$/.test(tail)) max = Math.max(max, Number(tail));
+    }
+    n = max + 1;
+  }
   while (one(db, 'SELECT id FROM invoices WHERE number = ?', format(r.prefix, n))) n++;
   return n;
 }
 
-function nextNumber(type: DocType, tradingNameId: number | null) {
-  const r = numberRun(type, tradingNameId);
+function nextNumber(type: DocType, tradingNameId: number | null, date?: string) {
+  const r = resolvedRun(type, tradingNameId, date);
   const n = firstFree(r);
-  r.advance(n + 1);
+  if (!r.perYear) r.advance(n + 1);
   return format(r.prefix, n);
 }
 
 /** True if `number` looks like one the run handed out (prefix + digits), not one typed by hand. */
-function fromRun(number: string, type: DocType, tradingNameId: number | null) {
-  const { prefix } = numberRun(type, tradingNameId);
+function fromRun(number: string, type: DocType, tradingNameId: number | null, date?: string) {
+  const { prefix } = resolvedRun(type, tradingNameId, date);
   return number.startsWith(prefix) && /^\d+$/.test(number.slice(prefix.length));
 }
 
-export function suggestNumber(type?: DocType, tradingNameId?: number | null) {
+export function suggestNumber(type?: DocType, tradingNameId?: number | null, date?: string) {
   const t = docType(type);
   const tn = t === 'bill' ? null : resolveTradingName(tradingNameId, null);
-  const r = numberRun(t, tn);
+  const r = resolvedRun(t, tn, date);
   return format(r.prefix, firstFree(r));
 }
 
@@ -302,8 +330,9 @@ export function saveInvoice(input: InvoiceInput) {
   if (!lines.length) throw new Error('Add at least one line.');
 
   const kind = DOC[type].categoryKind;
-  // A sale can be in a foreign currency: unit prices are in it, the totals in the books' own.
-  const foreign = type !== 'bill' && isCurrency(input.currency) && input.currency !== settings.currency ? input.currency : null;
+  // Invoices, quotes, credit notes and bills can all be in a foreign currency:
+  // unit prices stay in it, totals are converted into the books' currency.
+  const foreign = isCurrency(input.currency) && input.currency !== settings.currency ? input.currency : null;
   const fxRate = foreign ? Math.round(Number(input.fxRateMicro)) : null;
   if (foreign && !(fxRate! > 0)) throw new Error(`Enter the exchange rate for ${foreign}.`);
   const inBooks = (minor: number) => (foreign ? toBooks(minor, fxRate!, foreign, settings.currency) : minor);
@@ -335,21 +364,23 @@ export function saveInvoice(input: InvoiceInput) {
     if (!Number.isFinite(qtyMilli) || qtyMilli <= 0) throw new Error(`Line ${i + 1}: quantity must be more than zero.`);
     if (!Number.isFinite(unitPrice)) throw new Error(`Line ${i + 1}: enter a price.`);
     let categoryId: number | null = null;
+    let itcPct = 100;
     if (l.categoryId !== null && l.categoryId !== undefined) {
       const cat = one<any>(db, 'SELECT * FROM categories WHERE id = ?', l.categoryId);
       if (!cat || cat.kind !== kind) throw new Error(`Line ${i + 1}: choose an ${kind} category.`);
       categoryId = cat.id;
+      if (type === 'bill') itcPct = cat.itc_pct ?? 100;
     }
     if (categoryId === null) throw new Error(`Line ${i + 1}: choose an ${kind} category.`);
-    let taxCode: TaxCode | null = settings.taxEnabled ? taxCodeOr(countryProfile(settings.country).tax, kind, l.taxCode) : null;
+    const taxRules = booksProfile().tax;
+    let taxCode: TaxCode | null = settings.taxEnabled ? taxCodeOr(taxRules, kind, l.taxCode) : null;
     // An export under a Letter of Undertaking carries no tax.
     if (exportMode === 'lut' && taxCode === 'GST') taxCode = 'ZER';
     const hsn = settings.country === 'IN' ? clean(l.hsn) : null;
     if (hsn && !/^\d{4,8}$/.test(hsn)) throw new Error(`Line ${i + 1}: an HSN or SAC code is 4 to 8 digits.`);
     // India, Canada and the UK tax per line. Everywhere else the document has one rate.
-    const taxRules = countryProfile(settings.country).tax;
     const taxRatePpm = taxRules?.lineRates && taxCode && TAX_CODE_MAP[taxCode].taxable ? lineRateOr(taxRules, l.taxRatePpm, defaultLineRate(settings, place, input.issueDate)!) : null;
-    const t = lineTotals({ qtyMilli, unitPrice, taxCode }, !!input.pricesIncludeTax, settings.taxEnabled, taxRatePpm ?? rate.ppm, even && !foreign);
+    const t = lineTotals({ qtyMilli, unitPrice, taxCode }, !!input.pricesIncludeTax, settings.taxEnabled, taxRatePpm ?? rate.ppm, even && !foreign, itcPct);
     if (!foreign) return { description: clean(l.description) ?? '', qtyMilli, unitPrice, categoryId, taxCode, hsn, taxRatePpm, ...t, fcNet: null as number | null, fcTax: null as number | null, sort: i };
     const net = inBooks(t.net);
     const tax = even ? evenTax(inBooks(t.tax)) : inBooks(t.tax);
@@ -386,7 +417,7 @@ export function saveInvoice(input: InvoiceInput) {
     : null;
   const tradingNameId = type === 'bill' ? null : resolveTradingName(input.tradingNameId, input.contactId, existing?.trading_name_id);
   if (india && type !== 'quote') {
-    const problem = gstNumberError(number ?? existing?.number ?? suggestNumber(type, tradingNameId));
+    const problem = gstNumberError(number ?? existing?.number ?? suggestNumber(type, tradingNameId, input.issueDate));
     if (problem) throw new Error(problem);
   }
   const reverseCharge = india && input.reverseCharge ? 1 : 0;
@@ -394,7 +425,7 @@ export function saveInvoice(input: InvoiceInput) {
   // that run, unless its number was typed by hand.
   const renumber = !!existing && existing.status === 'draft' && type !== 'bill'
     && existing.trading_name_id !== tradingNameId && (!number || number === existing.number)
-    && fromRun(existing.number, type, existing.trading_name_id)
+    && fromRun(existing.number, type, existing.trading_name_id, existing.issue_date)
     && numberRun(type, existing.trading_name_id).prefix !== numberRun(type, tradingNameId).prefix;
   // Sent documents keep who they were from; a draft shows the details as they are now.
   const snapshot = type === 'bill' || status !== 'sent'
@@ -413,7 +444,7 @@ export function saveInvoice(input: InvoiceInput) {
            sent_at = CASE WHEN ? = 'sent' AND sent_at IS NULL THEN datetime('now') ELSE sent_at END,
            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?`,
-        renumber ? nextNumber(type, tradingNameId) : number ?? existing.number, input.contactId, input.issueDate, input.dueDate, status, clean(input.reference),
+        renumber ? nextNumber(type, tradingNameId, input.issueDate) : number ?? existing.number, input.contactId, input.issueDate, input.dueDate, status, clean(input.reference),
         clean(input.notes), templateId, tradingNameId, snapshot, input.pricesIncludeTax ? 1 : 0, totals.net, totals.tax, totals.gross,
         rate.id, usSale || india ? rate.ppm : null, foreign, fxRate, fcNet, fcTax, fcTotal, place, reverseCharge, exportMode, status, id);
       run(db, 'DELETE FROM invoice_lines WHERE invoice_id = ?', id);
@@ -426,7 +457,7 @@ export function saveInvoice(input: InvoiceInput) {
            trading_name_id, from_snapshot, prices_include_tax, net, tax, total, tax_rate_id, tax_rate_ppm,
            currency, fx_rate_micro, fc_net, fc_tax, fc_total, place_of_supply, reverse_charge, export_mode, sent_at, source_id, schedule_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'sent' THEN datetime('now') END, ?, ?) RETURNING id`,
-        type, number ?? nextNumber(type, tradingNameId), input.contactId, input.issueDate, input.dueDate, status, clean(input.reference),
+        type, number ?? nextNumber(type, tradingNameId, input.issueDate), input.contactId, input.issueDate, input.dueDate, status, clean(input.reference),
         clean(input.notes), templateId, tradingNameId, snapshot, input.pricesIncludeTax ? 1 : 0, totals.net, totals.tax, totals.gross,
         rate.id, usSale || india ? rate.ppm : null, foreign, fxRate, fcNet, fcTax, fcTotal, place, reverseCharge, exportMode, status,
         sourceId, typeof input.scheduleId === 'number' ? input.scheduleId : null)!.id;
@@ -576,7 +607,7 @@ function exchangeCategory(kind: 'income' | 'expense') {
   return one<{ id: number }>(db,
     `INSERT INTO categories (name, kind, class, tax_code, report_line, sort)
      VALUES (?, ?, 'pnl', ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM categories)) RETURNING id`,
-    name, kind, taxEnabled && countryProfile(country).tax?.codes.includes('NTR') ? 'NTR' : null, line)!.id;
+    name, kind, taxEnabled && booksProfile().tax?.codes.includes('NTR') ? 'NTR' : null, line)!.id;
 }
 
 /**
@@ -598,17 +629,23 @@ export function recordPayment(p: { invoiceId: number; date: string; amount: numb
   const entered = Math.round(Number(p.amount));
   if (!Number.isFinite(entered) || entered <= 0) throw new Error('Enter an amount greater than zero.');
   const balance = inv.total - settledOn(inv.id).settled;
-  const fxPayment = type === 'invoice' && !!inv.currency;
+  const fxPayment = (type === 'invoice' || type === 'bill') && !!inv.currency;
   const doc = { total: inv.total, fcTotal: inv.fc_total, balance };
   if (fxPayment && entered > foreignBalance(doc)) throw new Error(`That's more than the ${money(foreignBalance(doc), inv.currency)} ${inv.currency} still owing.`);
   const amount = fxPayment ? carryingValue(entered, doc) : entered;
   const received = fxPayment ? Math.round(Number(p.received)) : amount;
-  if (!Number.isFinite(received) || received <= 0) throw new Error(`Enter what landed in ${getSettings().currency}.`);
-  if (fxPayment && p.withheld) throw new Error("Tax withheld isn't available on foreign-currency invoices yet.");
+  if (!Number.isFinite(received) || received <= 0) {
+    throw new Error(type === 'bill' ? `Enter what left the bank in ${getSettings().currency}.` : `Enter what landed in ${getSettings().currency}.`);
+  }
+  if (fxPayment && p.withheld) throw new Error("Tax withheld isn't available on foreign-currency documents yet.");
   const withheld = Math.round(Number(p.withheld ?? 0));
   if (!Number.isFinite(withheld) || withheld < 0) throw new Error('Enter the tax withheld, or leave it empty.');
-  const country = getSettings().country;
-  const holds: Holding | null = type === 'invoice' && (country === 'NZ' || country === 'IN') ? 'client-wht' : type === 'bill' && country === 'AU' ? 'no-abn' : null;
+  const profile = booksProfile();
+  const country = profile.code;
+  const holds: Holding | null =
+    type === 'invoice' && profile.features.withholding === 'client' ? 'client-wht'
+    : type === 'bill' && profile.features.withholding === 'supplier-no-abn' ? 'no-abn'
+    : null;
   if (withheld && !holds) throw new Error('Tax withheld is only for New Zealand and Indian invoices and Australian bills.');
   if (amount + withheld > balance) {
     throw new Error(`That's more than the ${money(balance)} ${type === 'credit' ? 'left on this credit note' : 'still owing'}.`);
@@ -635,14 +672,15 @@ export function recordPayment(p: { invoiceId: number; date: string; amount: numb
         p.date, kind, withheld, holdingAccount(holds), inv.contact_id, holds === 'no-abn' ? 'No-ABN tax withheld (47%)' : country === 'IN' ? 'TDS' : 'Tax withheld',
         inv.id, Math.round((withheld * inv.tax) / inv.total));
     }
-    const difference = received - amount;
-    if (difference) {
-      const fxKind = difference > 0 ? 'income' : 'expense';
+    // On an invoice, receiving more than carrying value is a gain; on a bill, paying less is a gain.
+    const gain = type === 'bill' ? amount - received : received - amount;
+    if (gain) {
+      const fxKind = gain > 0 ? 'income' : 'expense';
       run(db,
         `INSERT INTO entries (date, kind, amount, account_id, category_id, contact_id, memo, tax_code, tax_amount, fx_of)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-        p.date, fxKind, Math.abs(difference), account.id, exchangeCategory(fxKind), inv.contact_id,
-        `Exchange ${difference > 0 ? 'gain' : 'loss'} on ${inv.number}`, getSettings().taxEnabled && countryProfile(country).tax?.codes.includes('NTR') ? 'NTR' : null, id);
+        p.date, fxKind, Math.abs(gain), account.id, exchangeCategory(fxKind), inv.contact_id,
+        `Exchange ${gain > 0 ? 'gain' : 'loss'} on ${inv.number}`, getSettings().taxEnabled && profile.tax?.codes.includes('NTR') ? 'NTR' : null, id);
     }
   })();
   return id!;

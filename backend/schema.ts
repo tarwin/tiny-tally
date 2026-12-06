@@ -858,4 +858,16 @@ export const migrations: string[] = [
     WHERE class = 'tax' AND report_line IS NULL
       AND (lower(name) LIKE '%gst%' OR lower(name) LIKE '%bas%' OR lower(name) LIKE '%vat%' OR lower(name) LIKE '%sales tax%');
   `,
+  // v30: claimable input tax percentage per expense category (0-100, default 100),
+  // e.g. 50% on Canadian Meals & Entertainment so the unclaimable half stays in expense cost.
+  `
+  ALTER TABLE categories ADD COLUMN itc_pct INTEGER NOT NULL DEFAULT 100 CHECK (itc_pct BETWEEN 0 AND 100);
+  UPDATE categories SET itc_pct = 50
+    WHERE kind = 'expense' AND name = 'Meals & Entertainment'
+      AND (SELECT value FROM meta WHERE key = 'country') = 'CA';
+  `,
+  // v31: NZ Investment Boost (20% upfront deduction for new business assets first used from 22 May 2025).
+  `
+  ALTER TABLE assets ADD COLUMN is_new_asset INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

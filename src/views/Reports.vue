@@ -50,53 +50,8 @@ const reports = computed(() => [
     title: 'Expenses by supplier',
     body: 'Where your money went, by who you paid, for any period.',
   },
-  ...(tax.value?.report === 'nz-gst'
-    ? [{
-        to: '/reports/tax-return',
-        icon: 'mdi:bank-outline',
-        title: 'GST return',
-        body: 'Your GST return figures (Boxes 5 to 15), ready to copy into myIR.',
-      }]
-    : []),
-  ...(tax.value?.report === 'in-gst'
-    ? [{
-        to: '/reports/tax-return',
-        icon: 'mdi:bank-outline',
-        title: 'GST summary',
-        body: 'Sales by CGST, SGST and IGST, zero-rated exports and input tax credit, to file GSTR-1 and GSTR-3B from.',
-      }]
-    : []),
-  ...(tax.value?.report === 'ca-gst'
-    ? [{
-        to: '/reports/tax-return',
-        icon: 'mdi:bank-outline',
-        title: 'GST/HST return',
-        body: 'Your return lines (101 to 115), ready to type into GST/HST NETFILE or My Business Account.',
-      }]
-    : []),
-  ...(tax.value?.report === 'uk-vat'
-    ? [{
-        to: '/reports/tax-return',
-        icon: 'mdi:bank-outline',
-        title: 'VAT return',
-        body: 'Your nine boxes, exported as a file to send to HMRC with bridging software.',
-      }]
-    : []),
-  ...(tax.value?.report === 'bas'
-    ? [{
-        to: '/reports/tax-return',
-        icon: 'mdi:bank-outline',
-        title: 'BAS & GST',
-        body: 'Your Business Activity Statement figures (G1, 1A, 1B…), ready to copy into the ATO portal.',
-      }]
-    : []),
-  ...(tax.value?.report === 'us-sales-tax'
-    ? [{
-        to: '/reports/sales-tax',
-        icon: 'mdi:bank-outline',
-        title: 'Sales tax',
-        body: 'Taxable and non-taxable sales and the sales tax you collected, for your state return.',
-      }]
+  ...(tax.value
+    ? [{ icon: 'mdi:bank-outline', ...tax.value.reportTile }]
     : []),
   ...(books.value.country === 'US'
     ? [{
@@ -114,11 +69,6 @@ const reports = computed(() => [
         icon: 'mdi:account-tie-outline',
         title: '1099-NEC',
         body: 'Contractors you paid enough to send a 1099-NEC, with their W-9 details and anything missing.',
-      }, {
-        to: '/reports/tax-pack',
-        icon: 'mdi:folder-zip-outline',
-        title: 'Year-end tax pack',
-        body: 'Everything your tax preparer needs for the year, printed together or saved as files in one folder.',
       }]
     : []),
   ...(books.value.country === 'AU' || books.value.country === 'NZ'
@@ -135,7 +85,7 @@ const reports = computed(() => [
         title: books.value.country === 'AU' ? 'PAYG instalments' : 'Provisional tax',
         body: books.value.country === 'AU'
           ? 'Each quarter’s PAYG instalment for your BAS, and what you have paid.'
-          : 'Your three provisional tax instalments, less tax clients withheld, and what you have paid.',
+          : 'Your provisional tax instalments, less tax clients withheld, and what you have paid.',
       },
       ...(books.value.country === 'AU'
         ? [{
@@ -144,14 +94,16 @@ const reports = computed(() => [
             title: 'Taxable payments (TPAR)',
             body: 'What you paid each contractor in the year, with GST, for the report due 28 August.',
           }]
-        : []),
-      {
-        to: '/reports/year-end',
-        icon: 'mdi:folder-zip-outline',
-        title: 'Year-end pack',
-        body: 'Everything your accountant needs for the year, printed together or saved as files in one folder.',
-      }]
+        : [])]
     : []),
+  {
+    to: '/reports/year-end',
+    icon: 'mdi:folder-zip-outline',
+    title: books.value.country === 'US' ? 'Year-end tax pack' : 'Year-end pack',
+    body: books.value.country === 'US'
+      ? 'Everything your tax preparer needs for the year, printed together or saved as files in one folder.'
+      : 'Everything your accountant needs for the year, printed together or saved as files in one folder.',
+  },
   ...(books.value.country === 'US'
     ? [{
         to: '/reports/sales-by-state',

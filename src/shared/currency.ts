@@ -10,6 +10,14 @@ export const currencyDigits = (code: string) => (ZERO.has(code) ? 0 : THREE.has(
 
 export const INVOICE_CURRENCIES = ['USD', 'EUR', 'GBP', 'AUD', 'CAD', 'NZD', 'SGD', 'AED', 'CHF', 'JPY', 'INR'];
 
+/** Broader ISO 4217 list for custom-country books and foreign invoices/bills. */
+export const WORLD_CURRENCIES = [
+  'AUD', 'CAD', 'CHF', 'CNY', 'EUR', 'GBP', 'HKD', 'INR', 'JPY', 'KRW', 'NZD', 'SGD', 'USD', 'ZAR',
+  'AED', 'ARS', 'BDT', 'BHD', 'BRL', 'CLP', 'COP', 'CZK', 'DKK', 'EGP', 'HUF', 'IDR', 'ILS', 'KES',
+  'KWD', 'LKR', 'MXN', 'MYR', 'NGN', 'NOK', 'OMR', 'PHP', 'PKR', 'PLN', 'QAR', 'RON', 'SAR', 'SEK',
+  'THB', 'TRY', 'TWD', 'UAH', 'VND',
+];
+
 export const isCurrency = (v: unknown): v is string => typeof v === 'string' && /^[A-Z]{3}$/.test(v);
 
 /** A rate is books' currency per one foreign unit, in millionths: 84.25 is 84_250_000. */

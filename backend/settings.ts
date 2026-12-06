@@ -1,5 +1,5 @@
 // Books settings live as key/value rows in `meta`.
-import { DATE_FORMATS, PAPER_SIZES, TAX_FREQUENCIES, countryProfile, isCountry, paperFor, type Country, type DateFormat, type PaperSize, type TaxFrequency } from '../src/shared/countries';
+import { DATE_FORMATS, PAPER_SIZES, TAX_FREQUENCIES, countryProfile, effectiveProfile, isCountry, paperFor, type Country, type DateFormat, type PaperSize, type TaxFrequency } from '../src/shared/countries';
 import { getBooks, one } from './db';
 
 type CurrencyDisplay = 'narrow' | 'symbol' | 'code';
@@ -22,6 +22,10 @@ export interface BooksSettings {
   /** How often tax returns are filed. */
   /** Australia: lodges the BAS online themselves, so quarters 1, 3 and 4 get two more weeks. */
   basOnline: boolean;
+  /** Australia: how quarterly BAS is lodged ('standard' | 'online' | 'agent'). */
+  basLodgment: 'standard' | 'online' | 'agent';
+  /** New Zealand: whether two-monthly GST periods end in odd or even months. */
+  gstCycle: 'odd' | 'even';
   taxPeriod: TaxFrequency;
   pricesIncludeTax: boolean;
   invoicePrefix: string;
@@ -55,6 +59,12 @@ export interface BooksSettings {
   lutNumber: string;
   /** US: what the books' own sales tax rate is called on documents and reports ('Brooklyn, NY'). */
   taxRateName: string;
+  /** Generic / Other books: custom tax name (e.g. 'VAT', 'GST', 'Sales tax'). */
+  taxName: string;
+  /** Generic / Other books: whether tax paid on purchases is claimable. */
+  taxClaimable: boolean;
+  /** Restart document numbering at 1 for each resolved year prefix (e.g. INV-{FY}-0001). */
+  resetNumberingYearly: boolean;
 }
 
 type Field = { key: string; parse: (v: string | null) => any; write: (v: any) => string | null };
@@ -154,7 +164,12 @@ const FIELDS: Record<keyof BooksSettings, Field> = {
     },
   },
   taxRateName: { key: 'tax_rate_name', ...str() },
+  taxName: { key: 'tax_name', ...str('Tax') },
+  taxClaimable: { key: 'tax_claimable', ...bool(true) },
+  resetNumberingYearly: { key: 'reset_numbering_yearly', ...bool(false) },
   basOnline: { key: 'bas_online', ...bool(false) },
+  basLodgment: { key: 'bas_lodgment', ...oneOf(['standard', 'online', 'agent'], 'standard') },
+  gstCycle: { key: 'gst_cycle', ...oneOf(['odd', 'even'], 'odd') },
   lockDate: {
     key: 'lock_date',
     parse: (v) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null),
@@ -172,6 +187,12 @@ export function getSettings(): BooksSettings {
   const map = new Map(rows.map((r) => [r.key, r.value]));
   const out: any = {};
   for (const [name, f] of Object.entries(FIELDS)) out[name] = f.parse(map.get(f.key) ?? null);
+  // Migrate legacy bas_online into basLodgment when bas_lodgment hasn't been written yet.
+  if (!map.has('bas_lodgment') && out.basOnline) out.basLodgment = 'online';
+  if (!map.has('gst_cycle')) {
+    const startMonth = Number(String(out.fiscalYearStart).slice(0, 2)) || 1;
+    out.gstCycle = (startMonth + 1) % 2 === 1 ? 'odd' : 'even';
+  }
   out.dateFormat ||= countryProfile(out.country).dateOrder;
   out.paperSize ||= paperFor(out.country);
   return out;
@@ -180,7 +201,14 @@ export function getSettings(): BooksSettings {
 export function updateSettings(patch: Partial<BooksSettings>) {
   const { db } = getBooks();
   const writes: [string, string | null][] = [];
-  for (const [name, value] of Object.entries(patch)) {
+  // Keep legacy basOnline and new basLodgment in sync whichever one the caller updated.
+  const normalised = { ...patch };
+  if (normalised.basLodgment !== undefined && normalised.basOnline === undefined) {
+    normalised.basOnline = normalised.basLodgment === 'online';
+  } else if (normalised.basOnline !== undefined && normalised.basLodgment === undefined) {
+    normalised.basLodgment = normalised.basOnline ? 'online' : 'standard';
+  }
+  for (const [name, value] of Object.entries(normalised)) {
     const f = FIELDS[name as keyof BooksSettings];
     if (!f) continue;
     writes.push([f.key, f.write(value)]);
@@ -209,4 +237,9 @@ export function assertUnlocked(...dates: (string | null | undefined)[]) {
 
 export function metaValue(key: string) {
   return one<{ value: string }>(getBooks().db, 'SELECT value FROM meta WHERE key = ?', key)?.value ?? null;
+}
+
+/** The open books' effective country profile (overlaying custom tax settings for OTHER). */
+export function booksProfile() {
+  return effectiveProfile(getSettings());
 }

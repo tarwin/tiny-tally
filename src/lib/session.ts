@@ -1,6 +1,6 @@
 import { reactive, watchEffect } from 'vue';
 import type { Books, RecentBooks } from './api';
-import { countryProfile } from '../shared/countries';
+import { effectiveProfile } from '../shared/countries';
 import { dateDisplay } from './dates';
 import { moneyDisplay } from './money';
 
@@ -15,7 +15,7 @@ watchEffect(() => (moneyDisplay.screen = session.books?.currencyDisplay ?? 'narr
 watchEffect(() => (dateDisplay.format = session.books?.dateFormat ?? null));
 
 /** The open books' country profile, and its tax (null when off or unsupported). */
-export const booksProfile = () => countryProfile(session.books?.country);
+export const booksProfile = () => effectiveProfile(session.books);
 export const booksTax = () => (session.books?.taxEnabled ? booksProfile().tax : null);
 
 export const MONTHS = [

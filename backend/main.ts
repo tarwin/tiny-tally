@@ -86,8 +86,8 @@ import {
   saveTaxReturn,
   taxReturnReport,
 } from './reports';
-import { getSettings, isYearStart, updateSettings, type BooksSettings } from './settings';
-import { DEMO_NAME, DEMO_NAMES, DEMO_SETUP, seedDemo } from './demo';
+import { booksProfile, getSettings, isYearStart, updateSettings, type BooksSettings } from './settings';
+import { DEMO_NAME, DEMO_NAMES, DEMO_SETUP, seedDemo, type DemoCountry } from './demo';
 import {
   archiveTradingName,
   deleteTradingName,
@@ -115,7 +115,7 @@ import {
   sha256,
   startHistory,
 } from './changelog';
-import { COUNTRIES, countryProfile, isCountry, type Country } from '../src/shared/countries';
+import { COUNTRIES, isCountry, type Country } from '../src/shared/countries';
 import type { ImportPlan } from '../src/shared/import';
 import { moveOldData } from './movedData';
 import { INDIRECT_TAX_KEY, taxCodeOr, type TaxCode } from '../src/shared/tax';
@@ -124,7 +124,8 @@ import { archiveTaxRate, estimatedTax, listTaxRates, nec1099Report, nexusReport,
 import { carYear, deleteTrip, listTrips, saveTrip, type TripInput } from './trips';
 import { assetRegister, deleteAsset, listAssets, postDepreciation, saveAsset, sellAsset } from './assets';
 import { setYearInputs, yearInputs } from './taxYear';
-import { assetsBought, deadlines, gstThreshold, noAbnPayments, paygInstalments, provisionalTax, taxWithheld, tparReport } from './auNzTax';
+import { assetsBought, noAbnPayments, paygInstalments, provisionalTax, taxWithheld, tparReport } from './auNzTax';
+import { allDeadlines, taxThreshold } from './deadlines';
 
 /** Business income and profit for a date range, on the books' tax basis (for income tax instalments). */
 function plProfit(from: string, to: string) {
@@ -333,7 +334,8 @@ async function tryOpen(win: string, path: string, force = false): Promise<OpenRe
     return { ok: false, locked: false, elsewhere: true, message: 'Those books are already open in another window.' };
   }
   try {
-    await openBooks(win, { path, internal: await isInternal(path), force });
+    const migrationBackupDir = (await appRef.paths()).data + '/migration-backups';
+    await openBooks(win, { path, internal: await isInternal(path), force, migrationBackupDir });
     return { ok: true, books: await afterOpen(win) };
   } catch (e: any) {
     return { ok: false, locked: e?.code === 'LOCKED', message: e?.message ?? String(e) };
@@ -423,18 +425,23 @@ export const api: Record<string, TinyApiHandler> = {
     };
   },
 
-  'books.create': async ({ name, tradingName, country, fiscalYearStart, dir, taxEnabled, taxRatePpm, taxId, homeState }: {
+  'books.create': async ({ name, tradingName, country, currency, fiscalYearStart, dir, taxEnabled, taxRatePpm, taxName, taxClaimable, taxId, homeState }: {
     name: string;
     tradingName?: string;
     country: Country;
+    currency?: string;
     fiscalYearStart: string;
     /** null = store internally */
     dir: string | null;
     taxEnabled?: boolean;
-    /** US sales tax: the person's rate. */
+    /** US/IN/OTHER: the person's rate. */
     taxRatePpm?: number;
+    /** OTHER: custom tax name ('VAT', 'GST', 'Sales tax'). */
+    taxName?: string;
+    /** OTHER: whether purchase tax is claimable. */
+    taxClaimable?: boolean;
     taxId?: string;
-    /** Canada: the province, which sets the rate on purchases. */
+    /** Canada/US/IN: the state or province. */
     homeState?: string;
   }, _app, { window: win }) => {
     name = String(name ?? '').trim();
@@ -444,7 +451,11 @@ export const api: Record<string, TinyApiHandler> = {
     if (taxRatePpm != null && !(rate >= 0 && rate <= 500_000)) throw new Error('Enter a tax rate between 0% and 50%.');
     const folder = dir ?? (await internalDir());
     const path = folder.replace(/\/+$/, '') + '/' + fileNameFor(String(tradingName ?? '').trim() || name);
-    await createBooks(win, path, dir === null, { name, tradingName, country, fiscalYearStart: isYearStart(String(fiscalYearStart)) ? fiscalYearStart : COUNTRIES[country].fiscalYearStart, taxEnabled, taxRatePpm: taxRatePpm == null ? undefined : rate });
+    await createBooks(win, path, dir === null, {
+      name, tradingName, country, currency,
+      fiscalYearStart: isYearStart(String(fiscalYearStart)) ? fiscalYearStart : COUNTRIES[country].fiscalYearStart,
+      taxEnabled, taxRatePpm: taxRatePpm == null ? undefined : rate, taxName, taxClaimable,
+    });
     inWindow(win, () => {
       if (taxId) updateSettings({ taxId });
       if (homeState) updateSettings({ homeState });
@@ -455,7 +466,7 @@ export const api: Record<string, TinyApiHandler> = {
 
   /** A sample business for the country, with about 16 months of activity. */
   'books.createDemo': async ({ dir, today, country }: { dir: string | null; today: string; country?: string }, _app, { window: win }) => {
-    const c = isCountry(country) ? country : 'AU';
+    const c: DemoCountry = isCountry(country) && country !== 'OTHER' ? country : 'AU';
     const folder = dir ?? (await internalDir());
     let name = DEMO_NAMES[c];
     for (let n = 2; await fileExists(folder + '/' + fileNameFor(name)); n++) name = `${DEMO_NAMES[c]} ${n}`;
@@ -660,6 +671,7 @@ export const api: Record<string, TinyApiHandler> = {
       db,
       `SELECT c.id, c.name, c.kind, c.class AS class, c.is_archived AS archived, c.tax_code AS taxCode,
               c.report_line AS reportLine, c.parent_id AS parentId, c.line_guessed AS lineGuessed,
+              c.itc_pct AS itcPct,
               CASE WHEN p.id IS NULL THEN c.name ELSE p.name || ' › ' || c.name END AS path,
               (SELECT COUNT(*) FROM entries e WHERE e.category_id = c.id)
                 + (SELECT COUNT(*) FROM entry_splits s WHERE s.category_id = c.id)
@@ -672,7 +684,7 @@ export const api: Record<string, TinyApiHandler> = {
     ).map((r: any) => ({ ...r, archived: !!r.archived, lineGuessed: !!r.lineGuessed }));
   },
 
-  'categories.save': async ({ id, name, kind, taxCode, class: cls, reportLine, parentId }: {
+  'categories.save': async ({ id, name, kind, taxCode, class: cls, reportLine, parentId, itcPct }: {
     id?: number;
     name: string;
     kind: 'income' | 'expense';
@@ -682,11 +694,20 @@ export const api: Record<string, TinyApiHandler> = {
     class?: 'pnl' | 'tax' | 'owner' | 'loan' | 'asset';
     /** US: the Schedule C key. */
     reportLine?: string | null;
+    /** Claimable input tax percentage on expense categories (0-100, default 100). */
+    itcPct?: number;
   }) => {
     const klass = ['pnl', 'tax', 'owner', 'loan', 'asset'].includes(cls as string) ? cls! : 'pnl';
+    const claimable = kind === 'expense' && klass === 'pnl' && itcPct !== undefined
+      ? Math.round(Number(itcPct))
+      : 100;
+    if (!Number.isFinite(claimable) || claimable < 0 || claimable > 100) {
+      throw new Error('Tax claimable percentage must be between 0 and 100.');
+    }
     // Tax payments, owner's money and loans never go on the BAS.
     const country = getSettings().country;
-    const code = ['tax', 'owner', 'loan'].includes(klass) ? (countryProfile(country).tax ? 'NTR' : null) : taxCodeOr(countryProfile(country).tax, kind, taxCode);
+    const taxRules = booksProfile().tax;
+    const code = ['tax', 'owner', 'loan'].includes(klass) ? (taxRules ? 'NTR' : null) : taxCodeOr(taxRules, kind, taxCode);
     // Only P&L categories land on Schedule C.
     const line =
       // A tax category can hold income tax instalments (US estimated tax, PAYG, provisional)
@@ -722,13 +743,13 @@ export const api: Record<string, TinyApiHandler> = {
       const children = all<{ class: string; kind: string }>(db, 'SELECT class, kind FROM categories WHERE parent_id = ?', id);
       if (children.length && parent) throw new Error('This category has sub-categories of its own, so it has to stay at the top level.');
       if (children.some((c) => c.class !== klass || c.kind !== kind)) throw new Error('Its sub-categories are a different type. Change or move them first.');
-      run(db, 'UPDATE categories SET name = ?, kind = ?, tax_code = ?, class = ?, report_line = ?, parent_id = ?, line_guessed = 0 WHERE id = ?',
-        name, kind, code, klass, line, parent?.id ?? null, id);
+      run(db, 'UPDATE categories SET name = ?, kind = ?, tax_code = ?, class = ?, report_line = ?, parent_id = ?, itc_pct = ?, line_guessed = 0 WHERE id = ?',
+        name, kind, code, klass, line, parent?.id ?? null, claimable, id);
       return id;
     }
     return one<{ id: number }>(db,
-      'INSERT INTO categories (name, kind, tax_code, class, report_line, parent_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
-      name, kind, code, klass, line, parent?.id ?? null)!.id;
+      'INSERT INTO categories (name, kind, tax_code, class, report_line, parent_id, itc_pct) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
+      name, kind, code, klass, line, parent?.id ?? null, claimable)!.id;
   },
 
   'categories.archive': async ({ id, archived }: { id: number; archived: boolean }) => {
@@ -751,8 +772,8 @@ Object.assign(api, {
   'invoices.setStatus': async ({ id, status }: { id: number; status: 'draft' | 'sent' | 'void' }) => setInvoiceStatus(id, status),
   'invoices.delete': async ({ id }: { id: number }) => deleteInvoice(id),
   'invoices.duplicate': async ({ id, today }: { id: number; today: string }) => duplicateInvoice(id, today),
-  'invoices.suggestNumber': async ({ docType, tradingNameId }: { docType?: DocType; tradingNameId?: number | null } = {}) =>
-    suggestNumber(docType, tradingNameId),
+  'invoices.suggestNumber': async ({ docType, tradingNameId, date }: { docType?: DocType; tradingNameId?: number | null; date?: string } = {}) =>
+    suggestNumber(docType, tradingNameId, date),
   'invoices.convertQuote': async ({ id, today }: { id: number; today: string }) => convertQuote(id, today),
   'invoices.credit': async ({ id, today }: { id: number; today: string }) => creditInvoice(id, today),
   'invoices.applyCredit': async (p: Parameters<typeof applyCredit>[0]) => applyCredit(p),
@@ -851,9 +872,13 @@ Object.assign(api, {
   'reports.payg': async (p: { year: number; today: string }) => paygInstalments(p, plProfit),
   'reports.provisionalTax': async (p: { year: number; today: string }) => provisionalTax(p, plProfit),
   'reports.taxWithheld': async (p: { from: string; to: string }) => taxWithheld(p.from, p.to),
-  'reports.gstThreshold': async (p: { today: string }) => gstThreshold(p),
+  'reports.gstThreshold': async (p: { today: string }) => taxThreshold(p),
+  'reports.taxThreshold': async (p: { today: string }) => taxThreshold(p),
   'reports.assetsBought': async (p: { from: string; to: string }) => assetsBought(p),
-  'reports.deadlines': async (p: { today: string; days?: number }) => deadlines(p, plProfit),
+  'reports.deadlines': async (p: { today: string; days?: number }) => allDeadlines(p, {
+    profit: plProfit,
+    scheduleCNet: (from, to) => scheduleCReport({ from, to, basis: getSettings().taxBasis }).totals.netProfit,
+  }),
   'trips.list': async (p: Parameters<typeof listTrips>[0]) => listTrips(p),
   'trips.save': async (t: TripInput) => saveTrip(t),
 

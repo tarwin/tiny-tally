@@ -90,10 +90,11 @@ export function listAssets(): AssetRow[] {
   return all<any>(getBooks().db,
     `SELECT a.id, a.name, a.bought, a.cost, a.business_pct AS businessPct, a.method, a.life_years AS lifeYears,
             a.rate_pct AS ratePct, a.opening_year AS openingYear, a.opening_value AS openingValue, a.sold, a.proceeds,
+            a.is_new_asset AS isNewAsset,
             a.category_id AS categoryId, c.name AS categoryName, COALESCE(c.class, '') = 'pnl' AS expensed,
             a.entry_id AS entryId, a.sale_entry_id AS saleEntryId, a.notes
      FROM assets a LEFT JOIN categories c ON c.id = a.category_id ORDER BY a.bought, a.id`)
-    .map((r) => ({ ...r, expensed: !!r.expensed }));
+    .map((r) => ({ ...r, expensed: !!r.expensed, isNewAsset: !!r.isNewAsset }));
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -109,6 +110,7 @@ export function saveAsset(p: {
   ratePct?: number | null;
   openingYear?: number | null;
   openingValue?: number | null;
+  isNewAsset?: boolean;
   categoryId?: number | null;
   entryId?: number | null;
   notes?: string | null;
@@ -139,17 +141,18 @@ export function saveAsset(p: {
   if (openingYear && (openingYear < year || !(openingValue! >= 0) || openingValue! > cost)) {
     throw new Error('The value brought in is for a year after it was bought, and no more than it cost.');
   }
+  const isNewAsset = c === 'NZ' && p.method !== 'writeoff' && p.isNewAsset ? 1 : 0;
   const args = [name, p.categoryId ?? null, p.entryId ?? null, p.bought, cost, pct, p.method,
-    method.needs === 'life' ? life : null, method.needs === 'rate' ? rate : null, openingYear, openingValue, String(p.notes ?? '').trim() || null];
+    method.needs === 'life' ? life : null, method.needs === 'rate' ? rate : null, openingYear, openingValue, isNewAsset, String(p.notes ?? '').trim() || null];
   if (p.id) {
     if (!one(db, 'SELECT id FROM assets WHERE id = ?', p.id)) throw new Error('That asset no longer exists.');
     run(db, `UPDATE assets SET name = ?, category_id = ?, entry_id = ?, bought = ?, cost = ?, business_pct = ?, method = ?,
-             life_years = ?, rate_pct = ?, opening_year = ?, opening_value = ?, notes = ? WHERE id = ?`, ...args, p.id);
+             life_years = ?, rate_pct = ?, opening_year = ?, opening_value = ?, is_new_asset = ?, notes = ? WHERE id = ?`, ...args, p.id);
     return p.id;
   }
   return one<{ id: number }>(db,
-    `INSERT INTO assets (name, category_id, entry_id, bought, cost, business_pct, method, life_years, rate_pct, opening_year, opening_value, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, ...args)!.id;
+    `INSERT INTO assets (name, category_id, entry_id, bought, cost, business_pct, method, life_years, rate_pct, opening_year, opening_value, is_new_asset, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, ...args)!.id;
 }
 
 export function deleteAsset(id: number) {
@@ -230,20 +233,33 @@ function journalLines(rows: ReturnType<typeof depreciationYear>, assets: AssetRo
     }
     if (r.disposal && inBooks) {
       const d = r.disposal;
-      // Take the cost and its depreciation off, and the sale money back out of Asset Sales.
-      const accumulated = a.cost - d.value;
-      if (accumulated) lines.push({ account: 'accumdep', amount: accumulated, memo: `${a.name}: sold` });
-      lines.push({ account: cat(a.expensed || !a.categoryId ? assetsCat() : a.categoryId), amount: -a.cost, memo: `${a.name}: sold` });
-      if (d.proceeds) lines.push({ account: cat(salesCategory()), amount: d.proceeds, memo: `${a.name}: sold` });
-      // What's left balances it: a loss (debit) or a gain (credit), private share to drawings.
-      const left = a.cost - accumulated - d.proceeds;
-      const business = Math.round(left * (a.businessPct / 100));
-      if (left > 0) {
-        lines.push({ account: cat(depreciationCategory()), amount: business, memo: `${a.name}: loss on sale` });
-      } else if (left < 0) {
-        lines.push({ account: cat(gainCategory()), amount: business, memo: `${a.name}: gain on sale` });
+      if (country() === 'AU' && a.method === 'pool') {
+        // AU small business pool disposal: proceeds reduce the pool rather than posting a standalone loss.
+        // Only a negative pool triggers assessable gain (`d.adjustment > 0`).
+        lines.push({ account: cat(a.expensed || !a.categoryId ? assetsCat() : a.categoryId), amount: -a.cost, memo: `${a.name}: sold` });
+        if (d.proceeds) lines.push({ account: cat(salesCategory()), amount: d.proceeds, memo: `${a.name}: sold` });
+        const poolGain = d.adjustment > 0 ? d.adjustment : 0;
+        const businessGain = d.claimed > 0 ? d.claimed : 0;
+        if (businessGain) lines.push({ account: cat(gainCategory()), amount: -businessGain, memo: `${a.name}: gain on pool disposal` });
+        if (poolGain - businessGain) lines.push({ account: cat(drawingsCategory()), amount: -(poolGain - businessGain), memo: `${a.name}: private use` });
+        const accumDelta = a.cost - d.proceeds + poolGain;
+        if (accumDelta) lines.push({ account: 'accumdep', amount: accumDelta, memo: `${a.name}: sold` });
+      } else {
+        // Take the cost and its depreciation off, and the sale money back out of Asset Sales.
+        const accumulated = a.cost - d.value;
+        if (accumulated) lines.push({ account: 'accumdep', amount: accumulated, memo: `${a.name}: sold` });
+        lines.push({ account: cat(a.expensed || !a.categoryId ? assetsCat() : a.categoryId), amount: -a.cost, memo: `${a.name}: sold` });
+        if (d.proceeds) lines.push({ account: cat(salesCategory()), amount: d.proceeds, memo: `${a.name}: sold` });
+        // What's left balances it: a loss (debit) or a gain (credit), private share to drawings.
+        const left = a.cost - accumulated - d.proceeds;
+        const business = Math.round(left * (a.businessPct / 100));
+        if (left > 0) {
+          lines.push({ account: cat(depreciationCategory()), amount: business, memo: `${a.name}: loss on sale` });
+        } else if (left < 0) {
+          lines.push({ account: cat(gainCategory()), amount: business, memo: `${a.name}: gain on sale` });
+        }
+        if (left - business) lines.push({ account: cat(drawingsCategory()), amount: left - business, memo: `${a.name}: private use` });
       }
-      if (left - business) lines.push({ account: cat(drawingsCategory()), amount: left - business, memo: `${a.name}: private use` });
     }
   }
   // Same account and memo together.

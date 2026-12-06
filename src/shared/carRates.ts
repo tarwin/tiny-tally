@@ -15,7 +15,7 @@ import { nzTaxYear, type NzFuel } from './nzTaxYears';
 type RuleStatus = 'checked' | 'unchecked' | 'before';
 
 export function distanceUnit(country: Country | string): 'mi' | 'km' {
-  return country === 'US' ? 'mi' : 'km';
+  return country === 'US' || country === 'GB' ? 'mi' : 'km';
 }
 
 interface Inputs {

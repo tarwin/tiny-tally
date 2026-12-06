@@ -18,8 +18,7 @@
 //   manual journal    whatever its lines say (journals.ts)
 import { all, getBooks } from './db';
 import { SYSTEM_ACCOUNTS, journalLinesTo } from './journals';
-import { getSettings } from './settings';
-import { countryProfile } from '../src/shared/countries';
+import { booksProfile } from './settings';
 import { INDIRECT_TAX_KEY } from '../src/shared/tax';
 
 export type LedgerType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
@@ -43,7 +42,7 @@ export interface JournalLine {
 const AR: LedgerAccount = { key: 'ar', name: 'Accounts receivable', type: 'asset', group: 'Money owed to you' };
 const AP: LedgerAccount = { key: 'ap', name: 'Accounts payable', type: 'liability', group: 'Money you owe' };
 /** GST, or US sales tax collected: named for the books' country. */
-const taxAccount = (): LedgerAccount => ({ key: 'gst', name: countryProfile(getSettings().country).tax?.account ?? 'GST', type: 'liability', group: 'Tax' });
+const taxAccount = (): LedgerAccount => ({ key: 'gst', name: booksProfile().tax?.account ?? 'GST', type: 'liability', group: 'Tax' });
 const OPENING: LedgerAccount = { key: 'opening', name: 'Opening balance equity', type: 'equity', group: 'Equity' };
 
 function chart() {

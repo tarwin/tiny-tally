@@ -44,7 +44,9 @@ import { incomeYearOf, incomeYearRange } from '../src/shared/incomeYear';
 import { taxFromInclusive } from '../src/shared/tax';
 import type { Country } from '../src/shared/countries';
 
-export const DEMO_NAMES: Record<Country, string> = {
+export type DemoCountry = Exclude<Country, 'OTHER'>;
+
+export const DEMO_NAMES: Record<DemoCountry, string> = {
   AU: 'Harbour & Pine Studio (Demo)',
   NZ: 'Kōwhai Lane Design (Demo)',
   US: 'Cedar & Finch Studio (Demo)',
@@ -55,7 +57,7 @@ export const DEMO_NAMES: Record<Country, string> = {
 export const DEMO_NAME = DEMO_NAMES.AU;
 
 /** How each demo's books are made (createBooks). */
-export const DEMO_SETUP: Record<Country, { country: Country; fiscalYearStart: string; taxEnabled: boolean }> = {
+export const DEMO_SETUP: Record<DemoCountry, { country: DemoCountry; fiscalYearStart: string; taxEnabled: boolean }> = {
   AU: { country: 'AU', fiscalYearStart: '07-01', taxEnabled: true },
   NZ: { country: 'NZ', fiscalYearStart: '04-01', taxEnabled: true },
   US: { country: 'US', fiscalYearStart: '01-01', taxEnabled: false },
@@ -92,7 +94,7 @@ interface Spec {
   sac?: string;
 }
 
-const SPECS: Record<Country, Spec> = {
+const SPECS: Record<DemoCountry, Spec> = {
   AU: {
     fyMonth: 7,
     settings: { taxId: '51 824 753 556', invoicePrefix: 'HP-', pricesIncludeTax: false, taxPeriod: 'quarterly' }, // the ATO's published example ABN
@@ -306,7 +308,7 @@ const addDays = (date: string, n: number) => {
 };
 const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
-export function seedDemo(today: string, country: Country = 'AU') {
+export function seedDemo(today: string, country: DemoCountry = 'AU') {
   const { db } = getBooks();
   const S = SPECS[country];
   // The shared amounts, in this country's money.

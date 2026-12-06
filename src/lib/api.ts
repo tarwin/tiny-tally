@@ -23,6 +23,10 @@ export interface BooksSettings {
   /** 'MM-DD', day 1–28. */
   /** Australia: lodges the BAS online themselves (two more weeks for quarters 1, 3 and 4). */
   basOnline: boolean;
+  /** Australia: how quarterly BAS is lodged ('standard' | 'online' | 'agent'). */
+  basLodgment: 'standard' | 'online' | 'agent';
+  /** New Zealand: whether two-monthly GST periods end in odd or even months. */
+  gstCycle: 'odd' | 'even';
   fiscalYearStart: string;
   taxEnabled: boolean;
   taxRatePpm: number;
@@ -55,6 +59,12 @@ export interface BooksSettings {
   /** India: the Letter of Undertaking's reference. */
   lutNumber: string;
   vatQuarters: string;
+  /** Generic / Other country books: custom tax name (e.g. 'VAT', 'GST'). */
+  taxName: string;
+  /** Generic / Other country books: whether tax paid on purchases is claimable. */
+  taxClaimable: boolean;
+  /** Restart document numbering at 1 for each financial year prefix. */
+  resetNumberingYearly: boolean;
 }
 
 export interface Books extends BooksSettings {
@@ -120,6 +130,8 @@ export interface Category {
   parentId: number | null;
   /** "Parent › Name" for a sub-category, else the name. */
   path: string;
+  /** Claimable input tax percentage on expense categories (0-100, default 100). */
+  itcPct: number;
 }
 
 export type EntryKind = 'income' | 'expense' | 'transfer';
@@ -569,6 +581,9 @@ export interface GstThreshold {
   projected: number;
   share: number;
   level: 'over' | 'near' | 'under';
+  taxName?: string;
+  window?: '12m' | '4q';
+  note?: string;
 }
 
 export interface AssetBought {
@@ -599,6 +614,8 @@ export interface Asset {
   openingValue: number | null;
   sold: string | null;
   proceeds: number | null;
+  /** NZ: new business asset first used on or after 22 May 2025 (20% Investment Boost). */
+  isNewAsset?: boolean;
   categoryId: number | null;
   categoryName: string | null;
   expensed: boolean;
@@ -1282,9 +1299,9 @@ export const api = {
     call<Record<string, { categoryId: number; kind: 'income' | 'expense' }>>('import.suggest', { names }),
   commitImport: (plan: ImportPlan) => call<ImportResult>('import.commit', plan),
   start: () => call<StartState>('app.start'),
-  createBooks: (p: { name: string; tradingName?: string; country: Country; fiscalYearStart: string; dir: string | null; taxEnabled?: boolean; taxRatePpm?: number; taxId?: string; homeState?: string }) =>
+  createBooks: (p: { name: string; tradingName?: string; country: Country; currency?: string; fiscalYearStart: string; dir: string | null; taxEnabled?: boolean; taxRatePpm?: number; taxName?: string; taxClaimable?: boolean; taxId?: string; homeState?: string }) =>
     call<Books>('books.create', p),
-  createDemo: (dir: string | null, today: string, country: Country = 'AU') => call<Books>('books.createDemo', { dir, today, country }),
+  createDemo: (dir: string | null, today: string, country: Exclude<Country, 'OTHER'> = 'AU') => call<Books>('books.createDemo', { dir, today, country }),
   openBooks: (path: string, force = false) => call<OpenResult>('books.open', { path, force }),
   openInNewWindow: (path: string) => call<{ focused: boolean }>('books.openInNewWindow', { path }),
   windowHidden: () => call<boolean>('app.windowHidden'),
@@ -1308,7 +1325,7 @@ export const api = {
 
   listCategories: () => call<Category[]>('categories.list'),
   confirmCategoryLines: () => call<boolean>('categories.confirmLines'),
-  saveCategory: (p: { id?: number; name: string; kind: CategoryKind; taxCode?: TaxCode | null; class?: CategoryClass; reportLine?: string | null; parentId?: number | null }) =>
+  saveCategory: (p: { id?: number; name: string; kind: CategoryKind; taxCode?: TaxCode | null; class?: CategoryClass; reportLine?: string | null; parentId?: number | null; itcPct?: number }) =>
     call<number>('categories.save', p),
   archiveCategory: (id: number, archived: boolean) => call<true>('categories.archive', { id, archived }),
 
@@ -1331,8 +1348,8 @@ export const api = {
   setInvoiceStatus: (id: number, status: 'draft' | 'sent' | 'void') => call<true>('invoices.setStatus', { id, status }),
   deleteInvoice: (id: number) => call<true>('invoices.delete', { id }),
   duplicateInvoice: (id: number, today: string) => call<number>('invoices.duplicate', { id, today }),
-  suggestInvoiceNumber: (docType: DocType = 'invoice', tradingNameId: number | null = null) =>
-    call<string>('invoices.suggestNumber', { docType, tradingNameId }),
+  suggestInvoiceNumber: (docType: DocType = 'invoice', tradingNameId: number | null = null, date?: string) =>
+    call<string>('invoices.suggestNumber', { docType, tradingNameId, date }),
   convertQuote: (id: number, today: string) => call<number>('invoices.convertQuote', { id, today }),
   creditInvoice: (id: number, today: string) => call<number>('invoices.credit', { id, today }),
   applyCredit: (p: { creditId: number; invoiceId: number; amount: number; date: string }) => call<number>('invoices.applyCredit', p),
@@ -1381,7 +1398,8 @@ export const api = {
   noAbnPayments: (p: { from: string; to: string }) => call<{ id: number; name: string; payments: number; gross: number }[]>('reports.noAbn', p),
   paygReport: (p: { year: number; today: string }) => call<PaygReport>('reports.payg', p),
   provisionalReport: (p: { year: number; today: string }) => call<ProvisionalReport>('reports.provisionalTax', p),
-  gstThreshold: (today: string) => call<GstThreshold>('reports.gstThreshold', { today }),
+  gstThreshold: (today: string) => call<GstThreshold | null>('reports.gstThreshold', { today }),
+  taxThreshold: (today: string) => call<GstThreshold | null>('reports.taxThreshold', { today }),
   assetsBought: (p: { from: string; to: string }) => call<{ limit: number; year: number; assets: AssetBought[]; writeOff: number; depreciate: number }>('reports.assetsBought', p),
   deadlines: (p: { today: string; days?: number }) => call<Deadline[]>('reports.deadlines', p),
   listTrips: (p: { from: string; to: string }) => call<TripList>('trips.list', p),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CA_PROVINCE_OPTIONS, IN_STATE_OPTIONS, WORLD_COUNTRIES } from '../lib/worldOptions';
+import { WORLD_COUNTRIES } from '../lib/worldOptions';
 import { useRouter } from 'vue-router';
 import { computed, onMounted, ref, watch } from 'vue';
 import {
@@ -18,12 +18,11 @@ import {
 } from '@octans/ui';
 import { api, errorMessage, type Contact, type ContactKind, type TaxRate, type TradingName } from '../lib/api';
 import { ratePercent } from '../lib/money';
-import { US_STATE_OPTIONS } from '../shared/usStates';
 import { formatDay } from '../lib/dates';
 import { useFillHeight } from '../lib/fillHeight';
 import { useBooksVersion } from '../lib/live';
 import { formatMoney } from '../lib/money';
-import { session } from '../lib/session';
+import { booksProfile, session } from '../lib/session';
 
 const dataVersion = useBooksVersion();
 
@@ -63,14 +62,44 @@ const columns = computed<DataTableColumnType[]>(() => [
   { key: 'lastDate', label: 'Last activity', width: 140, format: (v) => (v ? formatDay(v) : '') },
 ]);
 
+const profile = computed(() => booksProfile());
 const us = computed(() => session.books?.country === 'US');
 const au = computed(() => session.books?.country === 'AU');
 const nz = computed(() => session.books?.country === 'NZ');
 const india = computed(() => session.books?.country === 'IN');
-const canada = computed(() => session.books?.country === 'CA');
-const inStateOptions = [{ label: 'Not set', value: null }, ...IN_STATE_OPTIONS];
-const provinceOptions = [{ label: 'Not set', value: null }, ...CA_PROVINCE_OPTIONS];
 const countryOptions = [{ label: 'In my country', value: null }, ...WORLD_COUNTRIES.map((c) => ({ label: c.name, value: c.code }))];
+const subdivisionOptions = computed(() => {
+  const sub = profile.value.subdivisions;
+  if (!sub) return [];
+  return [
+    { label: 'Not set', value: null },
+    ...sub.options.map((o) => ({ label: india.value ? `${o.name} (${o.code})` : o.name, value: o.code })),
+  ];
+});
+const subdivisionHelp = computed(() => {
+  if (form.value.kind !== 'customer') return '';
+  if (us.value) return "Where you deliver to. Counts towards that state's sales tax threshold.";
+  if (india.value) return 'Sets the place of supply on their invoices.';
+  if (session.books?.country === 'CA') return 'Sets the GST or HST rate on their invoices.';
+  return '';
+});
+/** General B2B contact tax ID (AU vendors and US 1099 vendors have their own specialised sections below). */
+const showContactTin = computed(() => {
+  const cfg = profile.value.contactTaxId;
+  if (!cfg) return false;
+  if (us.value && form.value.kind === 'vendor') return false;
+  if (au.value && form.value.kind === 'vendor') return false;
+  const sideOk = form.value.kind === 'customer' ? cfg.customers : cfg.vendors;
+  if (!sideOk) return false;
+  return !cfg.domesticOnly || !form.value.country;
+});
+const contactTinHelp = computed(() => {
+  const cfg = profile.value.contactTaxId;
+  if (!cfg) return '';
+  if (au.value && form.value.kind === 'customer') return 'Shown on tax invoices (required for $1,000+ sales).';
+  if (form.value.country) return 'Optional foreign VAT or tax registration number, shown on B2B invoices.';
+  return cfg.help ?? '';
+});
 const taxRates = ref<TaxRate[]>([]);
 const rateOptions = computed(() => [
   { label: `${session.books?.taxRateName || 'Your rate'} (${ratePercent(session.books?.taxRatePpm ?? 0)}%)`, value: null },
@@ -78,7 +107,6 @@ const rateOptions = computed(() => [
     .filter((r) => !r.archived || r.id === form.value.taxRateId)
     .map((r) => ({ label: `${r.name} (${ratePercent(r.ratePpm)}%)`, value: r.id })),
 ]);
-const stateOptions = [{ label: 'Not set', value: null }, ...US_STATE_OPTIONS];
 /** Only show the TIN in full while it's being edited. */
 const showTin = ref(false);
 
@@ -244,19 +272,20 @@ const maxHeight = useFillHeight(tableBox);
             :placeholder="`Default (${defaultTradingName})`"
             help-text="New invoices and quotes for them start from this trading name."
           />
-          <Select v-model="form.country" label="Country" :options="countryOptions" searchable help-text="Set this for customers abroad." />
-          <template v-if="india && !form.country">
-            <FormLayoutGroup>
-              <TextField v-model="form.tin" label="GSTIN" placeholder="27AAPFU0939F1ZV" help-text="Leave it empty if they aren't registered." />
-              <Select v-model="form.state" label="State" :options="inStateOptions" :help-text="form.kind === 'customer' ? 'Sets the place of supply on their invoices.' : ''" />
-            </FormLayoutGroup>
-          </template>
+          <Select v-model="form.country" label="Country" :options="countryOptions" searchable help-text="Set this for customers or suppliers abroad." />
           <Select
-            v-if="canada && !form.country"
+            v-if="profile.subdivisions && (!form.country || us)"
             v-model="form.state"
-            label="Province or territory"
-            :options="provinceOptions"
-            :help-text="form.kind === 'customer' ? 'Sets the GST or HST rate on their invoices.' : ''"
+            :label="profile.subdivisions.label"
+            :options="subdivisionOptions"
+            :help-text="subdivisionHelp"
+          />
+          <TextField
+            v-if="showContactTin && profile.contactTaxId"
+            v-model="form.tin"
+            :label="form.country ? 'VAT / Tax ID' : profile.contactTaxId.label"
+            :placeholder="form.country ? 'Optional VAT or tax ID' : profile.contactTaxId.placeholder"
+            :help-text="contactTinHelp"
           />
           <template v-if="india && form.kind === 'customer' && !form.country">
             <TextField
@@ -267,7 +296,6 @@ const maxHeight = useFillHeight(tableBox);
               help-text="If they deduct TDS from what they pay you, usually 10% on professional fees. Payments start with it worked out, on the amount before GST."
             />
           </template>
-          <Select v-if="us" v-model="form.state" label="State" :options="stateOptions" :help-text="form.kind === 'customer' ? 'Where you deliver to. Counts towards that state\'s sales tax threshold.' : ''" />
           <template v-if="us && form.kind === 'customer' && session.books?.taxEnabled">
             <Select
               v-model="form.taxRateId"

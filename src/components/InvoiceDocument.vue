@@ -6,7 +6,7 @@ import { computed } from 'vue';
 import type { Books, DocType, InvoiceLine, InvoiceStatus, InvoiceTemplate, Sender } from '../lib/api';
 import { formatDay } from '../lib/dates';
 import { formatMoney } from '../lib/money';
-import { countryProfile, lineRateText, taxHeadsFor } from '../shared/countries';
+import { effectiveProfile, lineRateText, taxHeadsFor } from '../shared/countries';
 import { foreignBalance, fxRateText } from '../shared/currency';
 import { EXPORT_PLACE, exportEndorsement, gstSplit, gstinState, inStateName } from '../shared/india';
 import { TAX_CODE_MAP, taxCodeLabel } from '../shared/tax';
@@ -68,7 +68,7 @@ const t = computed(
       style: 'classic' as const,
       accent: '#2f6fde',
       logo: null,
-      title: countryProfile(props.books.country).invoiceTitle(props.books.taxEnabled),
+      title: effectiveProfile(props.books).invoiceTitle(props.books.taxEnabled),
       footer: null,
       showTaxColumn: true,
     },
@@ -84,10 +84,14 @@ const shown = computed(() => (foreign.value
 const equivalent = computed(() => (foreign.value
   ? `Equivalent to ${formatMoney(props.invoice.total, props.books.currency, props.books.documentCurrencyDisplay)} at 1 ${foreign.value} = ${fxRateText(props.invoice.fxRateMicro ?? 0)} ${props.books.currency}`
   : ''));
-const profile = computed(() => countryProfile(props.books.country));
+const profile = computed(() => effectiveProfile(props.books));
 const tax = computed(() => (props.books.taxEnabled ? profile.value.tax : null));
 const taxOn = computed(() => !!tax.value);
 const type = computed(() => props.invoice.docType ?? 'invoice');
+const customerTaxIdLabel = computed(() => (props.invoice.contactCountry ? 'VAT / Tax ID' : profile.value.contactTaxId?.label ?? 'Tax ID'));
+const showCustomerTaxId = computed(() =>
+  !!props.invoice.contactTin && !!profile.value.contactTaxId?.showOnInvoice && type.value !== 'quote' && (taxOn.value || profile.value.code === 'OTHER'),
+);
 // An Australian GST credit note is an "adjustment note" to the ATO; customers know it as a credit note.
 const title = computed(() => {
   if (type.value === 'quote') return 'Quote';
@@ -282,7 +286,7 @@ const stamp = computed(() => {
         <div class="Doc__toName">{{ invoice.contactName }}</div>
         <div v-if="invoice.contactAddress && show.customerAddress" class="Doc__pre" :data-edit="edit('show.customerAddress')">{{ invoice.contactAddress }}</div>
         <div v-if="countryName">{{ countryName }}</div>
-        <div v-if="india && invoice.contactTin">GSTIN {{ invoice.contactTin }}</div>
+        <div v-if="showCustomerTaxId">{{ customerTaxIdLabel }} {{ invoice.contactTin }}</div>
         <div v-if="india && !countryName && stateLine(invoice.contactState)">State: {{ stateLine(invoice.contactState) }}</div>
         <div v-if="invoice.contactEmail && show.customerEmail" class="Doc__muted" :data-edit="edit('show.customerEmail')">{{ invoice.contactEmail }}</div>
       </section>

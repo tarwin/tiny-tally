@@ -34,7 +34,7 @@ import { DOCS } from '../lib/documents';
 import { formatMoney, minorDigits, parseMoney, ratePercent, toInput } from '../lib/money';
 import { booksProfile, booksTax, session } from '../lib/session';
 import { useTabTitle } from '../lib/tabs';
-import { INVOICE_CURRENCIES, fxRateText, parseFxRate, toBooks } from '../shared/currency';
+import { INVOICE_CURRENCIES, WORLD_CURRENCIES, fxRateText, parseFxRate, toBooks } from '../shared/currency';
 import { EXPORT_PLACE, gstSplit, gstinState, placeFor } from '../shared/india';
 import { defaultLineRate } from '../shared/countries';
 import { CA_PROVINCE_OPTIONS, IN_STATE_OPTIONS } from '../lib/worldOptions';
@@ -58,12 +58,12 @@ interface LineForm {
 const doc = computed(() => DOCS[route.meta.docType ?? 'invoice']);
 const isBill = computed(() => doc.value.type === 'bill');
 const books = computed(() => session.books!);
-// What prices are in: the books' currency unless this sale is in another.
+// What prices are in: the books' currency unless this document is in another.
 const currency = computed(() => form.value.currency || books.value.currency);
-const foreign = computed(() => !isBill.value && form.value.currency !== books.value.currency);
+const foreign = computed(() => form.value.currency !== books.value.currency);
 const fxRate = computed(() => parseFxRate(form.value.fxRate));
 const currencyOptions = computed(() =>
-  [...new Set([books.value.currency, ...INVOICE_CURRENCIES, form.value.currency])].map((c) => ({ label: c, value: c })));
+  [...new Set([books.value.currency, ...INVOICE_CURRENCIES, ...WORLD_CURRENCIES, form.value.currency])].map((c) => ({ label: c, value: c })));
 const tax = computed(() => booksTax());
 const taxKind = computed(() => (isBill.value ? 'expense' : 'income'));
 // No tax on the bills side where it isn't claimed (US).
@@ -287,11 +287,15 @@ watch(
   },
 );
 
-// A trading name can number its documents on its own, so the suggested number follows it.
+// A trading name can number its documents on its own, and year-token prefixes follow the issue date.
 watch(
-  () => form.value.tradingNameId,
-  async (id) => {
-    if (loading.value || isBill.value) return;
+  () => [form.value.tradingNameId, form.value.issueDate] as const,
+  async ([id, issueDate]) => {
+    if (loading.value) return;
+    if (isBill.value) {
+      if (!existing.value) suggested.value = await api.suggestInvoiceNumber(doc.value.type, null, issueDate);
+      return;
+    }
     const inv = existing.value;
     // A draft's number moves to the new name's numbering on save (the backend
     // decides, and keeps numbers typed by hand), so show the suggestion instead.
@@ -302,7 +306,7 @@ watch(
       }
       if (form.value.number === inv.number) form.value.number = '';
     }
-    suggested.value = await api.suggestInvoiceNumber(doc.value.type, id);
+    suggested.value = await api.suggestInvoiceNumber(doc.value.type, id, issueDate);
   },
 );
 
@@ -316,7 +320,8 @@ const computedLines = computed(() =>
     const qtyMilli = parseQty(l.qty) ?? 0;
     const unitPrice = parseMoney(l.price, currency.value) ?? 0;
     const taxCode = exportLut.value && l.taxCode === 'GST' ? 'ZER' : l.taxCode;
-    return { ...lineTotals({ qtyMilli, unitPrice, taxCode }, form.value.pricesIncludeTax, taxOn.value, l.taxRatePpm ?? ratePpm.value, intraState.value && !foreign.value), qtyMilli, unitPrice };
+    const itcPct = isBill.value ? (categories.value.find((c) => c.id === l.categoryId)?.itcPct ?? 100) : 100;
+    return { ...lineTotals({ qtyMilli, unitPrice, taxCode }, form.value.pricesIncludeTax, taxOn.value, l.taxRatePpm ?? ratePpm.value, intraState.value && !foreign.value, itcPct), qtyMilli, unitPrice };
   }),
 );
 const totals = computed(() => sumTotals(computedLines.value));
@@ -479,7 +484,7 @@ onMounted(async () => {
     api.listCategories(),
     api.listTemplates(),
     api.listTradingNames(),
-    api.suggestInvoiceNumber(doc.value.type),
+    api.suggestInvoiceNumber(doc.value.type, null, form.value.issueDate),
     api.listItems(),
   ]);
   if (usSale.value) taxRates.value = await api.listTaxRates();
@@ -521,7 +526,7 @@ onMounted(async () => {
     if (usSale.value) form.value.taxRateId = contactOf(form.value.contactId)?.taxRateId ?? null;
     if (!isBill.value) {
       useTradingName(tradingNameFor(form.value.contactId));
-      suggested.value = await api.suggestInvoiceNumber(doc.value.type, form.value.tradingNameId);
+      suggested.value = await api.suggestInvoiceNumber(doc.value.type, form.value.tradingNameId, form.value.issueDate);
     }
     form.value.lines = [blankLine()];
   }
@@ -563,7 +568,7 @@ async function applyHandoff(path: string) {
     form.value.reference = h.reference;
     form.value.notes = h.notes;
     if (usesPlace.value) form.value.placeOfSupply = placeFor(contactOf(form.value.contactId) ?? h.customer, books.value.country);
-    if (h.currency && !isBill.value) form.value.currency = h.currency;
+    if (h.currency) form.value.currency = h.currency;
     const digits = minorDigits(currency.value);
     form.value.lines = h.lines.map((l) => ({
       ...blankLine(),
@@ -579,9 +584,7 @@ async function applyHandoff(path: string) {
         + (match ? '' : ` ${h.customer.name} isn't a customer yet: add them above.`)
         + ' Check it over, then save.',
       warning: h.currency && h.currency !== books.value.currency
-        ? (isBill.value
-          ? `${h.source} priced this in ${h.currency}, but these books are in ${books.value.currency}. The amounts haven't been converted.`
-          : `${h.source} priced this in ${h.currency}. Enter the exchange rate before you save.`)
+        ? `${h.source} priced this in ${h.currency}. Enter the exchange rate before you save.`
         : null,
     };
   } catch (e) {
@@ -650,7 +653,7 @@ const isSent = computed(() => existing.value?.rawStatus === 'sent');
                 <TextField v-model="form.number" :label="doc.numberLabel" :placeholder="suggested" help-text="Leave blank to number it automatically." />
                 <TextField v-if="!isBill" v-model="form.reference" label="Reference (optional)" placeholder="e.g. PO number" />
               </FormLayoutGroup>
-              <FormLayoutGroup v-if="!isBill">
+              <FormLayoutGroup>
                 <Select v-model="form.currency" label="Currency" :options="currencyOptions" searchable />
                 <TextField
                   inputmode="decimal"
@@ -660,7 +663,7 @@ const isSent = computed(() => existing.value?.rawStatus === 'sent');
                   align="right"
                   placeholder="e.g. 84.25"
                   required
-                  :help-text="inBooksCurrency ? `${inBooksCurrency} in your books` : 'Your rate on the invoice date. Your books record it at this rate.'"
+                  :help-text="inBooksCurrency ? `${inBooksCurrency} in your books` : `Your rate on the ${isBill ? 'bill' : 'invoice'} date. Your books record it at this rate.`"
                 />
               </FormLayoutGroup>
               <FormLayoutGroup v-if="india">

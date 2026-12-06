@@ -183,10 +183,12 @@ async function recordPayment() {
             Instalment income is your business income before GST, on the {{ books.taxBasis }} basis. Report each quarter's
             instalment at T7 on your BAS (with the income at T1 and the rate at T2 if you use the rate). A rough idea of the
             year's tax on this profit, at resident rates with the Medicare levy and no offsets: {{ money(payg.estimatedTax) }}.
-            If your instalments will be well over or under, you can vary them.
+            If your instalments will be well over or under, you can vary them. Personal deductible super contributions reduce
+            taxable income on your personal return (send a Notice of Intent to your super fund before lodging) rather than item P8.
           </p>
           <p v-if="prov && !au" class="subdued Note">
-            Due dates are for a 31 March balance date. Paying the standard method in full and on time keeps you clear of
+            Due dates are for a 31 March balance date{{ prov.installments.length === 2 ? ' (two instalments for six-monthly GST filers)' : '' }}.
+            Paying the standard method in full and on time keeps you clear of
             interest until terminal tax is due ({{ formatDay(prov.terminalDue) }}, or later with a tax agent) when residual
             income tax is under $60,000. The income tax here is rough: it doesn't know about other income or credits.
           </p>

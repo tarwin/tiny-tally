@@ -18,7 +18,7 @@ import {
   toast,
 } from '@octans/ui';
 import Attachments from '../components/Attachments.vue';
-import { foreignBalance } from '../shared/currency';
+import { foreignBalance, fxRateText } from '../shared/currency';
 import InvoiceDocument from '../components/InvoiceDocument.vue';
 import PaperPreview from '../components/PaperPreview.vue';
 import ScheduleModal from '../components/ScheduleModal.vue';
@@ -61,8 +61,12 @@ const docMoney = (v: number) => {
     ? formatMoney(Math.round((v * inv.fcTotal) / inv.total), inv.currency, books.value.documentCurrencyDisplay)
     : formatMoney(v, currency.value, books.value.documentCurrencyDisplay);
 };
-/** A foreign-currency invoice takes payment in its currency, and asks what landed. */
-const fxPayment = computed(() => (invoice.value?.docType === 'invoice' && invoice.value.currency && invoice.value.fcTotal != null ? invoice.value.currency : null));
+/** A foreign-currency invoice or bill takes payment in its currency, and asks what actually moved in your bank. */
+const fxPayment = computed(() => (
+  (invoice.value?.docType === 'invoice' || invoice.value?.docType === 'bill') && invoice.value.currency && invoice.value.fcTotal != null
+    ? invoice.value.currency
+    : null
+));
 const owingForeign = computed(() => (fxPayment.value ? foreignBalance({ total: invoice.value!.total, fcTotal: invoice.value!.fcTotal!, balance: invoice.value!.balance }) : 0));
 
 const template = computed(
@@ -241,7 +245,9 @@ async function savePayment() {
   }
   const received = fxPayment.value ? parseMoney(payment.value.received, currency.value) : null;
   if (fxPayment.value && (!received || received <= 0)) {
-    paymentError.value = `Enter what landed in ${currency.value}.`;
+    paymentError.value = invoice.value?.docType === 'bill'
+      ? `Enter what left your bank in ${currency.value}.`
+      : `Enter what landed in ${currency.value}.`;
     return;
   }
   savingPayment.value = true;
@@ -461,6 +467,9 @@ const contactLink = computed(() => `/contacts/${invoice.value?.contactId}/statem
                 </tr>
               </tbody>
             </table>
+            <p v-if="invoice.currency && invoice.fcTotal != null" class="subdued Notes">
+              Billed in {{ invoice.currency }}: {{ formatMoney(invoice.fcTotal, invoice.currency) }} at 1 {{ invoice.currency }} = {{ fxRateText(invoice.fxRateMicro ?? 0) }} {{ currency }}.
+            </p>
             <p v-if="invoice.notes" class="subdued Notes">{{ invoice.notes }}</p>
           </CardSection>
         </Card>
@@ -605,10 +614,10 @@ const contactLink = computed(() => `/contacts/${invoice.value?.contactId}/statem
             inputmode="decimal"
             v-if="fxPayment"
             v-model="payment.received"
-            :label="`What landed in ${currency}`"
+            :label="invoice?.docType === 'bill' ? `What left your bank in ${currency}` : `What landed in ${currency}`"
             :prefix="currency"
             align="right"
-            :help-text="`From your bank statement. Any difference from ${money(invoice?.balance ?? 0)} at the invoice's rate is booked as an exchange gain or loss.`"
+            :help-text="`From your bank statement. Any difference from ${money(invoice?.balance ?? 0)} at the ${invoice?.docType === 'bill' ? 'bill' : 'invoice'}'s rate is booked as an exchange gain or loss.`"
             @keydown.enter="savePayment"
           />
           <TextField

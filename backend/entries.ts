@@ -1,11 +1,9 @@
 // Income, expenses, transfers and the contacts they name.
 import { all, getBooks, one, run } from './db';
 import { empty, insertValues, join, raw, set, sql, type Sql } from './sql';
-import { assertUnlocked, getSettings } from './settings';
-import { TAX_CODE_MAP, isTaxCode, lineRateOr, taxCodeOr, taxFromInclusive, type TaxCode } from '../src/shared/tax';
-import { abnError, countryProfile, defaultLineRate } from '../src/shared/countries';
-import { gstinError, isInState } from '../src/shared/india';
-import { isCaProvince } from '../src/shared/canada';
+import { assertUnlocked, booksProfile, getSettings } from './settings';
+import { TAX_CODE_MAP, claimableTax, isTaxCode, lineRateOr, taxCodeOr, taxFromInclusive, type TaxCode } from '../src/shared/tax';
+import { abnError, defaultLineRate, tinError } from '../src/shared/countries';
 import { resolveTaxRate } from './usTax';
 
 type EntryKind = 'income' | 'expense' | 'transfer';
@@ -329,7 +327,7 @@ function categoryShare(p: {
   if (!settings.taxEnabled) return out;
   // Tax payments, owner's money and loans are never on the BAS.
   if (OFF_BAS.includes(cat.class)) return { ...out, taxCode: 'NTR' };
-  const taxRules = countryProfile(settings.country).tax;
+  const taxRules = booksProfile().tax;
   const code = taxCodeOr(taxRules, side, isTaxCode(line.taxCode) ? line.taxCode : cat.tax_code) ?? 'NTR';
   out.taxCode = code;
   // India, Canada and the UK: each transaction has its own rate.
@@ -342,7 +340,8 @@ function categoryShare(p: {
   } else {
     // US sales can be at one of several rates; everything else is at the books' rate.
     const rate = settings.country === 'US' && side === 'income' ? resolveTaxRate(p.taxRateId) : { id: null, ppm: settings.taxRatePpm };
-    out.taxAmount = taxFromInclusive(amount, code, out.taxRatePpm ?? rate.ppm);
+    const rawTax = taxFromInclusive(amount, code, out.taxRatePpm ?? rate.ppm);
+    out.taxAmount = side === 'expense' ? claimableTax(rawTax, cat.itc_pct ?? 100) : rawTax;
   }
   if (settings.country === 'US' && side === 'income' && TAX_CODE_MAP[code].taxable) out.taxRateId = resolveTaxRate(p.taxRateId).id;
   return out;
@@ -437,27 +436,7 @@ export interface ContactInput {
   whtRatePpm?: number | null;
 }
 
-export { abnError };
-
-/** 12 345 678 901, the way the ABR shows it. */
-const tidyAbn = (abn: string | null) => {
-  const d = abn?.replace(/\s/g, '') ?? '';
-  return /^\d{11}$/.test(d) ? `${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5, 8)} ${d.slice(8)}` : abn;
-};
-
-/** An SSN (123-45-6789) or EIN (12-3456789): 9 digits either way. */
-export function tinError(tin: string | null) {
-  if (!tin) return null;
-  return /^\d{9}$/.test(tin.replace(/[\s-]/g, '')) ? null : 'A TIN (SSN or EIN) is 9 digits.';
-}
-
-/** Kept as typed, but tidied to the usual dashes when it's plainly an SSN or EIN. */
-function tidyTin(tin: string | null) {
-  if (!tin) return null;
-  const d = tin.replace(/[\s-]/g, '');
-  if (!/^\d{9}$/.test(d)) return tin;
-  return /^\d{3}-\d{2}-\d{4}$/.test(tin.trim()) ? tin.trim() : /^\d{2}-\d{7}$/.test(tin.trim()) ? tin.trim() : d;
-}
+export { abnError, tinError };
 
 export function listContacts() {
   return all(getBooks().db, sql`
@@ -482,24 +461,32 @@ export function saveContact(input: ContactInput) {
   if (input.kind !== 'customer' && input.kind !== 'vendor') throw new Error('Choose customer or vendor.');
   const tradingNameId = input.kind === 'customer' && typeof input.tradingNameId === 'number'
     && one(db, sql`SELECT id FROM trading_names WHERE id = ${input.tradingNameId}`) ? input.tradingNameId : null;
-  const country = getSettings().country;
+  const profile = booksProfile();
+  const country = profile.code;
   const us = country === 'US';
-  const au = country === 'AU';
   const customer = input.kind === 'customer';
-  const india = country === 'IN';
-  const canada = country === 'CA';
-  const state = us || india || canada ? clean(input.state)?.toUpperCase() ?? null : null;
-  if (state && (india ? !isInState(state) : canada ? !isCaProvince(state) : !/^[A-Z]{2}$/.test(state))) throw new Error(canada ? 'Pick a province.' : 'Pick a state.');
-  const abroad = clean(input.country)?.toUpperCase() ?? null;
-  if (abroad && !/^[A-Z]{2}$/.test(abroad)) throw new Error('Pick a country.');
+  const abroadRaw = clean(input.country)?.toUpperCase() ?? null;
+  if (abroadRaw && !/^[A-Z]{2}$/.test(abroadRaw)) throw new Error('Pick a country.');
+  const abroad = country !== 'OTHER' && abroadRaw === country ? null : abroadRaw;
+  const sub = profile.subdivisions;
+  const state = sub ? clean(input.state)?.toUpperCase() ?? null : null;
+  if (state && sub && !sub.check(state)) throw new Error(`Pick a ${sub.label.toLowerCase()}.`);
   const taxRateId = us && customer && typeof input.taxRateId === 'number'
     && one(db, sql`SELECT id FROM tax_rates WHERE id = ${input.taxRateId}`) ? input.taxRateId : null;
-  const reports = (us || au) && !customer;
-  const tin = reports || india ? clean(input.tin)?.replace(/\s/g, '').toUpperCase() ?? null : null;
-  const problem = india ? gstinError(tin) : us ? tinError(tin) : abnError(tin);
-  if (problem) throw new Error(problem);
+  const reports = profile.features.contractorReport !== null && !customer;
+  const taxIdRule = profile.contactTaxId;
+  const allowTin = !!taxIdRule && (customer ? taxIdRule.customers : taxIdRule.vendors) && !(taxIdRule.domesticOnly && abroad);
+  const rawTin = allowTin ? clean(input.tin) : null;
+  // Domestic contacts are validated against the country's tax ID format; foreign B2B contacts may carry any VAT/tax ID.
+  if (rawTin && !abroad) {
+    const problem = taxIdRule!.check(rawTin);
+    if (problem) throw new Error(problem);
+  }
+  const formattedTin = rawTin
+    ? (taxIdRule?.format && !abroad ? taxIdRule.format(rawTin) : country === 'IN' ? rawTin.replace(/\s/g, '').toUpperCase() : rawTin)
+    : null;
   let wht: number | null = null;
-  if ((country === 'NZ' || india) && customer && input.whtRatePpm != null && (input.whtRatePpm as unknown) !== '') {
+  if (profile.features.withholding === 'client' && customer && input.whtRatePpm != null && (input.whtRatePpm as unknown) !== '') {
     wht = Math.round(Number(input.whtRatePpm));
     if (!Number.isFinite(wht) || wht < 0 || wht > 1_000_000) throw new Error('Enter the withholding rate as a percent.');
   }
@@ -507,8 +494,8 @@ export function saveContact(input: ContactInput) {
     kind: input.kind, name, email: clean(input.email), phone: clean(input.phone), address: clean(input.address), notes: clean(input.notes),
     trading_name_id: tradingNameId, state, tax_rate_id: taxRateId, tax_exempt: us && customer ? clean(input.taxExempt) : null,
     is_1099: reports && input.is1099 ? 1 : 0, legal_name: reports ? clean(input.legalName) : null,
-    tin: india ? tin : us ? tidyTin(tin) : tidyAbn(tin), wht_rate_ppm: wht || null,
-    country: (india || canada || country === 'GB') && abroad === country ? null : abroad,
+    tin: formattedTin, wht_rate_ppm: wht || null,
+    country: abroad,
   };
   if (input.id) {
     run(db, sql`UPDATE contacts SET ${set(row)} WHERE id = ${input.id}`);

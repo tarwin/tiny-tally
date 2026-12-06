@@ -147,9 +147,9 @@ export function paygInstalments(p: { year: number; today: string }, profit: Prof
   const { from, to } = incomeYearRange(year, s.fiscalYearStart);
   const inputs = yearInputs(year);
   const { rules, status } = auTaxYear(year);
-  // Paid with a BAS lodged online: two more weeks for quarters 1, 3 and 4. Not on an instalment notice.
-  const online = s.basOnline && s.taxEnabled && s.taxPeriod === 'quarterly';
-  const due = paygDue(year, online);
+  // Paid with a BAS lodged online (+2 weeks) or via a tax/BAS agent (+4 weeks) for quarters 1, 3 and 4.
+  const lodgment = s.taxEnabled && s.taxPeriod === 'quarterly' ? s.basLodgment : 'standard';
+  const due = paygDue(year, lodgment);
   // The four quarters of the year.
   const quarters = [0, 3, 6, 9].map((m) => {
     const start = new Date(`${from}T00:00:00Z`);
@@ -169,7 +169,7 @@ export function paygInstalments(p: { year: number; today: string }, profit: Prof
   const quarterIncome = quarters.map((q) => (q.from <= p.today ? profit(q.from, q.to < p.today ? q.to : p.today).income : 0));
   const y = yearProfit(from, to, p.today, profit);
   const estimatedTax = auIncomeTax(Math.max(0, y.profit), year);
-  const paid = instalmentsPaid(paygDue(year - 1, online)[3], due[3]);
+  const paid = instalmentsPaid(paygDue(year - 1, lodgment)[3], due[3]);
   const plan = installments(due, amounts, paid.payments, p.today);
   return {
     year,
@@ -234,9 +234,12 @@ export function provisionalTax(p: { year: number; today: string }, profit: Profi
     basis = 'two-years';
     yearTax = inputs.twoYearsAgoTax > rules.provisionalThreshold ? Math.round(inputs.twoYearsAgoTax * (100 + rules.upliftTwoYearsPct) / 100) : 0;
   }
-  const due = provisionalDue(year);
-  const amounts = [0, 1, 2].map((i) => Math.round((yearTax * (i + 1)) / 3) - Math.round((yearTax * i) / 3));
-  const paid = instalmentsPaid(provisionalDue(year - 1)[2], due[2]);
+  const sixMonthly = s.taxEnabled && s.taxPeriod === 'six-monthly';
+  const due = provisionalDue(year, sixMonthly);
+  const count = due.length;
+  const amounts = Array.from({ length: count }, (_, i) => Math.round((yearTax * (i + 1)) / count) - Math.round((yearTax * i) / count));
+  const prevDue = provisionalDue(year - 1, sixMonthly);
+  const paid = instalmentsPaid(prevDue[prevDue.length - 1], due[due.length - 1]);
   const plan = installments(due, amounts, paid.payments, p.today);
   return {
     year,

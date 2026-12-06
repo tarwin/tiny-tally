@@ -23,7 +23,7 @@ import { today } from '../lib/dates';
 import { entryEditor } from '../lib/entryEditor';
 import { formatMoney, parseMoney, ratePercent, toInput } from '../lib/money';
 import { booksProfile, booksTax, session } from '../lib/session';
-import { TAX_CODE_MAP, lineRateOptions, taxCodeOr, taxCodesFor, taxFromInclusive, tracksTax } from '../shared/tax';
+import { TAX_CODE_MAP, claimableTax, lineRateOptions, taxCodeOr, taxCodesFor, taxFromInclusive, tracksTax } from '../shared/tax';
 import { defaultLineRate } from '../shared/countries';
 
 const accounts = ref<Account[]>([]);
@@ -164,7 +164,8 @@ const ratePpm = computed(() =>
 );
 const autoTax = computed(() => {
   const amount = parseMoney(form.value.amount, currency.value) ?? 0;
-  return taxFromInclusive(amount, form.value.taxCode, ratePpm.value);
+  const raw = taxFromInclusive(amount, form.value.taxCode, ratePpm.value);
+  return side.value === 'expense' ? claimableTax(raw, category.value?.itcPct ?? 100) : raw;
 });
 const taxable = computed(() => !!form.value.taxCode && TAX_CODE_MAP[form.value.taxCode].taxable);
 const taxDisplay = computed({
@@ -223,7 +224,9 @@ function lineRate(r: SplitRow) {
 }
 function lineAutoTax(i: number) {
   const r = splits.value![i];
-  return lineTaxOn(r) ? taxFromInclusive(lineAmount(i), r.taxCode, lineRate(r)) : 0;
+  if (!lineTaxOn(r)) return 0;
+  const raw = taxFromInclusive(lineAmount(i), r.taxCode, lineRate(r));
+  return side.value === 'expense' ? claimableTax(raw, lineCategory(r)?.itcPct ?? 100) : raw;
 }
 const lineTaxText = (i: number) => splits.value![i].taxAmount ?? toInput(lineAutoTax(i), currency.value);
 const splitTaxable = computed(() => (splits.value ?? []).some((r) => lineTaxOn(r) && lineTaxable(r)));

@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { CA_PROVINCE_OPTIONS, IN_STATE_OPTIONS } from '../lib/worldOptions';
-import { CA_OTHER_TAX } from '../shared/canada';
 import { VAT_QUARTERS } from '../shared/uk';
 import { computed, ref, watch } from 'vue';
 import {
@@ -23,15 +21,15 @@ import { api, errorMessage, type Books } from '../lib/api';
 import { appSettingsPanel } from '../lib/appSettings';
 import { backupBooks, closeBooks, runScheduledBackup } from '../lib/books';
 import type { BackupEvery, BackupPlan } from '../shared/backups';
-import { formatDay } from '../lib/dates';
+import { formatDay, today } from '../lib/dates';
 import { joinYearStart, splitYearStart, YEAR_START_DAYS } from '../lib/periods';
-import { MONTHS, session } from '../lib/session';
-import { DATE_FORMATS, PAPER, PAPER_SIZES, countryProfile } from '../shared/countries';
+import { MONTHS, booksProfile, session } from '../lib/session';
+import { DATE_FORMATS, PAPER, PAPER_SIZES } from '../shared/countries';
+import { formatDocNumber, hasYearToken } from '../shared/numbering';
 import { CURRENCY_DISPLAYS, formatMoney, parseRate, ratePercent } from '../lib/money';
 import ThemeSwitch from '../components/ThemeSwitch.vue';
 import TradingNames from '../components/TradingNames.vue';
 import SalesTaxRates from '../components/SalesTaxRates.vue';
-import { US_STATE_OPTIONS } from '../shared/usStates';
 
 type Form = Omit<
   Books,
@@ -77,6 +75,11 @@ function fromBooks(c: Books): Form {
     vatQuarters: c.vatQuarters,
     taxRateName: c.taxRateName,
     basOnline: c.basOnline,
+    basLodgment: c.basLodgment,
+    gstCycle: c.gstCycle,
+    taxName: c.taxName,
+    taxClaimable: c.taxClaimable,
+    resetNumberingYearly: c.resetNumberingYearly,
   };
 }
 
@@ -100,17 +103,37 @@ const currencyDisplayOptions = computed(() =>
 const paperSizeOptions = PAPER_SIZES.map((p) => ({ label: PAPER[p].label, value: p }));
 const dateFormatOptions = DATE_FORMATS.map((f) => ({ label: formatDay('2026-05-10', f), value: f }));
 const monthOptions = MONTHS.map((m, i) => ({ label: m, value: i + 1 }));
-const profile = computed(() => countryProfile(books.value.country));
+const profile = computed(() => booksProfile());
+const subdivisionOptions = computed(() => {
+  const sub = profile.value.subdivisions;
+  if (!sub) return [];
+  return [
+    { label: sub.blankLabel, value: '' },
+    ...sub.options.map((o) => ({ label: books.value.country === 'IN' ? `${o.name} (${o.code})` : o.name, value: o.code })),
+  ];
+});
 const frequencyOptions = computed(() => profile.value.tax?.frequencies ?? []);
 const rateError = ref<string | null>(null);
-/** NZ 2- and 6-monthly periods follow the balance date, which sets odd or even months. */
+const BAS_LODGMENT_OPTIONS = [
+  { label: 'Paper / standard dates', value: 'standard', description: 'Due 28 Oct, 28 Feb, 28 Apr, 28 Jul.' },
+  { label: 'Online myself (+2 weeks)', value: 'online', description: 'Due 11 Nov, 28 Feb, 12 May, 11 Aug.' },
+  { label: 'Registered tax or BAS agent (+4 weeks)', value: 'agent', description: 'Due 25 Nov, 28 Feb, 26 May, 25 Aug.' },
+];
+const NZ_GST_CYCLE_OPTIONS = [
+  { label: 'Odd months (Jan, Mar, May, Jul, Sep, Nov)', value: 'odd' },
+  { label: 'Even months (Feb, Apr, Jun, Aug, Oct, Dec)', value: 'even' },
+];
+/** NZ 6-monthly periods follow the balance date; 2-monthly can end in odd or even months. */
 const periodHint = computed(() => {
-  if (profile.value.tax?.report !== 'nz-gst' || !['two-monthly', 'six-monthly'].includes(form.value.taxPeriod)) return '';
-  const months = form.value.taxPeriod === 'two-monthly' ? 2 : 6;
+  if (profile.value.tax?.report !== 'nz-gst' || form.value.taxPeriod !== 'six-monthly') return '';
   const start = splitYearStart(form.value.fiscalYearStart).month;
-  const ends = Array.from({ length: 12 / months }, (_, i) => MONTHS[(start - 2 + months * (i + 1) + 12) % 12].slice(0, 3));
+  const ends = Array.from({ length: 2 }, (_, i) => MONTHS[(start - 2 + 6 * (i + 1) + 12) % 12].slice(0, 3));
   return `Periods end in ${ends.join(', ')}, lined up with your balance date. Change the financial year start to move them.`;
 });
+const nextInvoicePreview = computed(() =>
+  formatDocNumber(form.value.invoicePrefix, Math.max(1, Number(form.value.invoiceNext) || 1), today(), form.value.fiscalYearStart),
+);
+const prefixHasYear = computed(() => hasYearToken(form.value.invoicePrefix));
 const taxIdProblem = computed(() => profile.value.taxId.check(form.value.taxId));
 
 async function chooseLogo() {
@@ -264,25 +287,11 @@ async function setLock(date: string | null) {
               help-text="Shown on your invoices."
             />
             <Select
-              v-if="books.country === 'US'"
+              v-if="profile.subdivisions"
               v-model="form.homeState"
-              label="State"
-              :options="[{ label: 'Not set', value: '' }, ...US_STATE_OPTIONS]"
-              help-text="Where the business is. Sales into other states are checked against their sales tax thresholds."
-            />
-            <Select
-              v-if="books.country === 'IN'"
-              v-model="form.homeState"
-              label="State"
-              :options="[{ label: 'From your GSTIN', value: '' }, ...IN_STATE_OPTIONS]"
-              help-text="Sales here are charged CGST and SGST. Sales to other states are charged IGST."
-            />
-            <Select
-              v-if="books.country === 'CA'"
-              v-model="form.homeState"
-              label="Province or territory"
-              :options="[{ label: 'Not set', value: '' }, ...CA_PROVINCE_OPTIONS]"
-              :help-text="CA_OTHER_TAX[form.homeState] ? `Tiny Tally tracks GST/HST only. ${CA_OTHER_TAX[form.homeState]} isn't tracked here, so keep it separately if you're registered for it.` : 'Where the business is. Purchases start at this rate.'"
+              :label="profile.subdivisions.label"
+              :options="subdivisionOptions"
+              :help-text="profile.subdivisions.homeHelp(form.homeState)"
             />
             <div>
               <div class="Label">Logo</div>
@@ -335,13 +344,26 @@ async function setLock(date: string | null) {
             <ToggleSwitch v-model="form.taxEnabled" :label="profile.tax.registered.label" />
             <template v-if="form.taxEnabled">
               <TextField
+                v-if="profile.tax.nameEditable"
+                v-model="form.taxName"
+                label="Tax name"
+                placeholder="e.g. VAT, GST, Sales tax"
+                help-text="Shown on invoices, transactions and reports."
+              />
+              <TextField
                 v-if="profile.tax.rateEditable"
                 v-model="form.taxRate"
                 label="Rate"
                 suffix="%"
                 inputmode="decimal"
                 :error="rateError"
-                :help-text="books.country === 'IN' ? 'Charged on taxable sales. Most professional services are 18%.' : 'Your combined state and local rate. Charged on taxable sales.'"
+                :help-text="books.country === 'IN' ? 'Charged on taxable sales. Most professional services are 18%.' : books.country === 'OTHER' ? 'Charged on taxable sales and purchases.' : 'Your combined state and local rate. Charged on taxable sales.'"
+              />
+              <ToggleSwitch
+                v-if="profile.tax.claimableEditable"
+                v-model="form.taxClaimable"
+                label="Claim back tax paid on purchases"
+                help-text="Turn on for VAT or GST systems. Turn off for sales tax only charged on sales."
               />
               <TextField
                 v-if="books.country === 'IN'"
@@ -377,11 +399,20 @@ async function setLock(date: string | null) {
                 :show-description="frequencyOptions.some((o) => o.description)"
                 :help-text="periodHint"
               />
-              <ToggleSwitch
+              <Select
                 v-if="profile.tax.report === 'bas' && form.taxPeriod === 'quarterly'"
-                v-model="form.basOnline"
-                label="I lodge my BAS online myself"
-                help-text="The ATO gives two more weeks for quarters 1, 3 and 4 (11 November, 12 May, 11 August). Reminders use those dates."
+                v-model="form.basLodgment"
+                label="How you lodge your BAS"
+                :options="BAS_LODGMENT_OPTIONS"
+                show-description
+                help-text="Sets the quarterly BAS and PAYG instalment due dates used on your reminders."
+              />
+              <Select
+                v-if="profile.tax.report === 'nz-gst' && form.taxPeriod === 'two-monthly'"
+                v-model="form.gstCycle"
+                label="Two-monthly periods end in"
+                :options="NZ_GST_CYCLE_OPTIONS"
+                help-text="Matches the odd or even cycle IRD assigned to your GST registration."
               />
               <Select
                 v-if="books.country === 'GB' && form.taxPeriod === 'quarterly'"
@@ -402,11 +433,20 @@ async function setLock(date: string | null) {
         <CardSection>
           <FormLayout>
             <FormLayoutGroup>
-              <TextField v-model="form.invoicePrefix" label="Number prefix" placeholder="INV-" />
+              <TextField v-model="form.invoicePrefix" label="Number prefix" placeholder="INV- or INV-{FY}-" />
               <TextField v-model="form.invoiceNext" label="Next number" type="number" />
               <TextField v-model="form.paymentTermsDays" label="Payment terms" type="number" suffix="days" />
             </FormLayoutGroup>
-            <p class="subdued Hint">The next invoice will be {{ form.invoicePrefix }}{{ String(form.invoiceNext).padStart(4, '0') }}.</p>
+            <p class="subdued Hint">
+              The next invoice will be {{ nextInvoicePreview }}. You can use {YYYY}, {YY} or {FY} in any prefix (for example INV-{FY}-).
+            </p>
+            <ToggleSwitch
+              v-model="form.resetNumberingYearly"
+              label="Restart numbering at 1 each financial year"
+              :help-text="form.resetNumberingYearly && !prefixHasYear
+                ? 'Add {FY} or {YYYY} to your prefix so numbers stay unique from one year to the next.'
+                : 'Starts each new financial year at 0001 when the prefix includes {FY} or {YYYY}.'"
+            />
             <FormLayoutGroup>
               <TextField v-model="form.quotePrefix" label="Quote prefix" placeholder="QU-" />
               <TextField v-model="form.creditPrefix" label="Credit note prefix" placeholder="CN-" />

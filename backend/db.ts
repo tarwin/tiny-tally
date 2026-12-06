@@ -174,10 +174,52 @@ async function removeLock(path: string) {
   }
 }
 
-function migrate(db: Database) {
+const MAX_MIGRATION_BACKUPS = 5;
+
+function schemaVersion(db: Database) {
   db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
   const row = one<{ value: string }>(db, "SELECT value FROM meta WHERE key = 'schema_version'");
-  const from = row ? Number(row.value) : 0;
+  return row ? Number(row.value) : 0;
+}
+
+/**
+ * Copies an existing books file before upgrading its schema so real user data
+ * can always be recovered if an upgrade ever goes wrong. Uses VACUUM INTO for
+ * a clean self-contained SQLite copy.
+ */
+async function backupBeforeMigrate(db: Database, path: string, fromVersion: number, backupDir?: string | null) {
+  const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const fileDir = slash >= 0 ? path.slice(0, slash) : '.';
+  const fileName = slash >= 0 ? path.slice(slash + 1) : path;
+  const stem = fileName.replace(new RegExp(`\\.${FILE_EXT}$`, 'i'), '');
+  const dir = backupDir || fileDir;
+  await tjs.makeDir(dir, { recursive: true });
+  const stamp = new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
+  const base = `${stem}.v${fromVersion}-${stamp}`;
+  let dest = `${dir}/${base}.${FILE_EXT}.bak`;
+  for (let n = 2; await exists(dest); n++) dest = `${dir}/${base}-${n}.${FILE_EXT}.bak`;
+  run(db, 'VACUUM INTO ?', dest);
+  // Keep only the newest pre-migration backups for this file so they don't pile up.
+  if (typeof tjs.readDir === 'function') {
+    try {
+      const prefix = `${stem}.v`;
+      const suffix = `.${FILE_EXT}.bak`;
+      const existing: string[] = [];
+      for await (const entry of await tjs.readDir(dir)) {
+        if (entry.name.startsWith(prefix) && entry.name.endsWith(suffix)) existing.push(entry.name);
+      }
+      existing.sort();
+      for (const old of existing.slice(0, Math.max(0, existing.length - MAX_MIGRATION_BACKUPS))) {
+        await tjs.remove(`${dir}/${old}`).catch(() => {});
+      }
+    } catch {
+      // Pruning is best-effort; never block opening books.
+    }
+  }
+}
+
+function migrate(db: Database) {
+  const from = schemaVersion(db);
   if (from > migrations.length) {
     throw new Error('This file was made by a newer version of Tiny Tally. Update the app to open it.');
   }
@@ -202,10 +244,12 @@ export interface OpenOptions {
   internal: boolean;
   /** Open even if another machine appears to have it. */
   force?: boolean;
+  /** Folder for automatic pre-migration backups (defaults beside the file). */
+  migrationBackupDir?: string | null;
 }
 
 /** Opens `path` in window `win`, closing whatever that window had. */
-export async function openBooks(win: string, { path, internal, force }: OpenOptions) {
+export async function openBooks(win: string, { path, internal, force, migrationBackupDir }: OpenOptions) {
   if (!(await exists(path))) throw new Error(`Can't find ${path}. It may have been moved or deleted.`);
   if (!force) {
     const holder = await readForeignLock(path);
@@ -219,6 +263,8 @@ export async function openBooks(win: string, { path, internal, force }: OpenOpti
   const db = new Database(path, { create: false });
   try {
     configure(db, internal);
+    const from = schemaVersion(db);
+    if (from > 0 && from < migrations.length) await backupBeforeMigrate(db, path, from, migrationBackupDir);
     migrate(db);
   } catch (e) {
     db.close();

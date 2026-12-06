@@ -3,10 +3,9 @@
 import { all, getBooks, one, run } from './db';
 import { budgetFor } from './budgets';
 import { summarise } from './entries';
-import { getSettings, metaValue, updateSettings } from './settings';
-import { basLabelsFor, nzBoxesFor, type TaxCode } from '../src/shared/tax';
+import { booksProfile, getSettings, metaValue, updateSettings } from './settings';
+import { TAXABLE_CODES, basLabelsFor, isTaxableCode, nzBoxesFor, type TaxCode } from '../src/shared/tax';
 import { gstSplit, gstinState } from '../src/shared/india';
-import { countryProfile } from '../src/shared/countries';
 import {
   rulesFor,
   adjustmentGst,
@@ -720,6 +719,40 @@ export function ukVatReport(p: { from: string; to: string; basis: Basis }) {
   return { figures, detail, untagged, context: null, byRate: p.basis === 'accrual' ? gstByRate(p.from, p.to, getSettings().taxRatePpm) : [] };
 }
 
+/** Generic / Other country tax summary for a period, on the chosen basis. */
+export function genericTaxReport(p: { from: string; to: string; basis: Basis }) {
+  range(p.from, p.to);
+  const settings = getSettings();
+  const claimable = settings.taxClaimable;
+  const rows = taxLedgerRows(p.basis === 'accrual' ? 'ledger_accrual' : 'ledger_cash', p.from, p.to);
+  const figures: ReturnFigures = { taxableSales: 0, nonTaxableSales: 0, salesTax: 0, purchases: 0, purchaseTax: 0 };
+  const detail = [];
+  let untagged = 0;
+  for (const r of rows) {
+    if (!r.taxCode) {
+      untagged++;
+      continue;
+    }
+    if (r.taxCode === 'NTR') continue;
+    const net = r.gross - r.tax;
+    if (r.kind === 'income') {
+      if (isTaxableCode(r.taxCode)) {
+        figures.taxableSales += net;
+        figures.salesTax += r.tax;
+        detail.push({ ...r, labels: ['Sales'] });
+      } else {
+        figures.nonTaxableSales += net;
+        detail.push({ ...r, labels: ['Non-taxable'] });
+      }
+    } else if (claimable && isTaxableCode(r.taxCode)) {
+      figures.purchases += net;
+      figures.purchaseTax += r.tax;
+      detail.push({ ...r, labels: ['Purchases'] });
+    }
+  }
+  return { figures, detail, untagged, context: null };
+}
+
 function taxLedgerRows(view: 'ledger_accrual' | 'ledger_cash', from: string, to: string) {
   return all<any>(getBooks().db,
     `SELECT l.entry_id AS entryId, l.invoice_id AS invoiceId, l.date, l.kind, l.gross, l.tax, l.tax_code AS taxCode,
@@ -733,6 +766,7 @@ function taxLedgerRows(view: 'ledger_accrual' | 'ledger_cash', from: string, to:
 
 /** Taxable sales and purchases at each rate: for GSTR-1's rate-wise tables, and to check a return by eye. */
 function gstByRate(from: string, to: string, booksRate: number) {
+  const taxableList = TAXABLE_CODES.map((c) => `'${c}'`).join(',');
   const rows = all<{ kind: string; ratePpm: number; net: number; tax: number }>(getBooks().db,
     `SELECT kind, rate AS ratePpm, SUM(net) AS net, SUM(tax) AS tax FROM (
        -- A refund counts against its category's side.
@@ -740,11 +774,11 @@ function gstByRate(from: string, to: string, booksRate: number) {
               CASE WHEN c.kind <> e.kind THEN -1 ELSE 1 END * (e.amount - e.tax_amount) AS net,
               CASE WHEN c.kind <> e.kind THEN -1 ELSE 1 END * e.tax_amount AS tax
        FROM entry_lines e LEFT JOIN categories c ON c.id = e.category_id
-       WHERE e.tax_code = 'GST' AND e.date BETWEEN ?2 AND ?3
+       WHERE e.tax_code IN (${taxableList}) AND e.date BETWEEN ?2 AND ?3
        UNION ALL
        SELECT d.kind, COALESCE(l.tax_rate_ppm, i.tax_rate_ppm, ?1), d.sign * d.net, d.sign * d.tax
        FROM doc_lines d JOIN invoice_lines l ON l.id = d.line_id JOIN invoices i ON i.id = d.invoice_id
-       WHERE d.doc_status = 'sent' AND d.tax_code = 'GST' AND d.issue_date BETWEEN ?2 AND ?3
+       WHERE d.doc_status = 'sent' AND d.tax_code IN (${taxableList}) AND d.issue_date BETWEEN ?2 AND ?3
      ) GROUP BY kind, rate`, booksRate, from, to);
   const out = new Map<number, { ratePpm: number; sales: number; salesTax: number; purchases: number; credit: number }>();
   for (const r of rows) {
@@ -777,7 +811,7 @@ function yearStart(date: string) {
 
 /** The return these books prepare, or an error where there isn't one. */
 function returnKind(): ReturnKind {
-  const report = countryProfile(getSettings().country).tax?.report;
+  const report = booksProfile().tax?.report;
   if (!isReturnKind(report)) throw new Error("These books don't prepare a tax return.");
   return report;
 }
@@ -792,6 +826,7 @@ export function taxReturnReport(p: { from: string; to: string; basis: Basis }) {
   if (kind === 'in-gst') return { kind, ...inGstReport(p) };
   if (kind === 'ca-gst') return { kind, ...caGstReport(p) };
   if (kind === 'uk-vat') return { kind, ...ukVatReport(p) };
+  if (kind === 'generic-tax') return { kind, ...genericTaxReport(p) };
   return { kind, ...nzGstReport(p) };
 }
 

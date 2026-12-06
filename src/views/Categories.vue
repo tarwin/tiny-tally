@@ -46,7 +46,15 @@ const columns = computed<DataTableColumnType[]>(() => [
   { key: 'name', label: 'Name' },
   { key: 'class', label: 'Type', width: 200, format: (v: CategoryClass) => (v === 'pnl' ? '' : CLASS_INFO[v].label) },
   ...(taxOnFor(kind.value)
-    ? [{ key: 'taxCode', label: 'Usual tax code', width: 220, format: (v: TaxCode | null) => (v ? taxCodeLabel(booksProfile().tax, v) : 'None') }]
+    ? [{
+        key: 'taxCode',
+        label: 'Usual tax code',
+        width: 240,
+        format: (v: TaxCode | null, row: Category) => {
+          const base = v ? taxCodeLabel(booksProfile().tax, v) : 'None';
+          return row.kind === 'expense' && row.class === 'pnl' && row.itcPct < 100 ? `${base} (${row.itcPct}% claimable)` : base;
+        },
+      }]
     : []),
   ...(usesReturn.value
     ? [{
@@ -126,6 +134,7 @@ const form = ref({
   taxCode: null as TaxCode | null,
   reportLine: null as string | null,
   parentId: null as number | null,
+  itcPct: '100',
 });
 
 /** Top-level categories of the same side and type; one with sub-categories of its own stays top level. */
@@ -146,8 +155,8 @@ const nameError = ref<string | null>(null);
 function openEditor(c?: Category) {
   nameError.value = null;
   form.value = c
-    ? { id: c.id, name: c.name, kind: c.kind, class: c.class, taxCode: c.taxCode, reportLine: c.reportLine, parentId: c.parentId }
-    : { id: undefined, name: '', kind: kind.value, class: 'pnl', taxCode: taxCodeOr(booksProfile().tax, kind.value, null), reportLine: null, parentId: null };
+    ? { id: c.id, name: c.name, kind: c.kind, class: c.class, taxCode: c.taxCode, reportLine: c.reportLine, parentId: c.parentId, itcPct: String(c.itcPct ?? 100) }
+    : { id: undefined, name: '', kind: kind.value, class: 'pnl', taxCode: taxCodeOr(booksProfile().tax, kind.value, null), reportLine: null, parentId: null, itcPct: '100' };
   editing.value = true;
 }
 
@@ -156,9 +165,14 @@ async function save() {
     nameError.value = 'Give the category a name.';
     return;
   }
+  const itcPct = Number(form.value.itcPct);
+  if (form.value.kind === 'expense' && form.value.class === 'pnl' && (!Number.isFinite(itcPct) || itcPct < 0 || itcPct > 100)) {
+    nameError.value = 'Tax claimable percentage must be between 0 and 100.';
+    return;
+  }
   saving.value = true;
   try {
-    await api.saveCategory(form.value);
+    await api.saveCategory({ ...form.value, itcPct: Math.round(itcPct) });
     editing.value = false;
     kind.value = form.value.kind;
     await load();
@@ -286,6 +300,15 @@ const maxHeight = useFillHeight(tableBox);
             show-description
             clearable
             help-text="New transactions in this category start with this code. You can change it on each one."
+          />
+          <TextField
+            v-if="form.kind === 'expense' && form.class === 'pnl' && taxOnFor('expense')"
+            v-model="form.itcPct"
+            :label="`Claimable ${booksProfile().tax?.short ?? 'tax'}`"
+            suffix="%"
+            inputmode="numeric"
+            placeholder="100"
+            help-text="Usually 100%. Use 50% for Canadian meals and entertainment, or 0% for non-claimable expenses. Unclaimed tax stays in the expense cost."
           />
         </FormLayout>
       </ModalSection>

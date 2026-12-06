@@ -34,7 +34,7 @@ import { printElement } from '../lib/print';
 import BasForm from '../components/BasForm.vue';
 import { booksProfile, session } from '../lib/session';
 import { INDIRECT_TAX_KEY, taxCodeLabel, type TaxCode } from '../shared/tax';
-import { basDue, nzGstDue } from '../shared/dueDates';
+import { taxReturnDue } from '../shared/dueDates';
 import { incomeYearOf } from '../shared/incomeYear';
 import {
   ADJUSTMENT_MAP,
@@ -139,8 +139,12 @@ async function loadPayg() {
   if (paygT7.value && !saved.value && !typed.value.t7) typed.value = { ...typed.value, t7: toInput(paygT7.value, books.value.currency) };
 }
 
-/** When the return is due: the BAS or GST return due date for the period (lodging it yourself). */
-const dueDate = computed(() => (!period.value ? null : kind.value === 'bas' ? basDue(period.value.from, period.value.to, books.value.basOnline) : kind.value === 'nz-gst' ? nzGstDue(period.value.to) : null));
+/** When the return is due for this country and period. */
+const dueDate = computed(() =>
+  !period.value ? null : taxReturnDue(books.value.country, period.value.from, period.value.to, { basLodgment: books.value.basLodgment }),
+);
+const returnTitle = computed(() => (form.value.kind === 'generic-tax' ? `${taxName.value} summary` : form.value.title));
+const pageTitle = computed(() => (form.value.kind === 'bas' ? 'BAS & GST' : returnTitle.value));
 
 async function load() {
   if (!period.value) return;
@@ -371,14 +375,14 @@ const labelOptions = computed(() => [
   { label: 'All transactions', value: 'all' },
   ...form.value.filters.map((l) => ({ label: form.value.kind === 'nz-gst' || form.value.kind === 'uk-vat' ? `Box ${l}` : form.value.kind === 'ca-gst' ? `Line ${l}` : l, value: l })),
 ]);
-const detailColumns: DataTableColumnType[] = [
+const detailColumns = computed<DataTableColumnType[]>(() => [
   { key: 'date', label: 'Date', width: 110 },
   { key: 'memo', label: 'Description', minWidth: 200 },
   { key: 'taxCode', label: 'Tax code', width: 140, format: (v) => taxCodeLabel(profile.value.tax, v as TaxCode) },
   { key: 'labels', label: 'Boxes', width: 140, format: (v) => (v as string[]).join(', ') },
   { key: 'gross', label: 'Amount', width: 120 },
   { key: 'tax', label: taxName.value, width: 100 },
-];
+]);
 
 function openRow(r: TaxReturnDetailRow) {
   if (r.invoiceId) void router.push(`/invoices/${r.invoiceId}`);
@@ -416,7 +420,7 @@ const historyHeads = computed(() => form.value.headline({}).map((h) => h.label))
 
 <template>
   <Page
-    :title="form.kind === 'bas' ? 'BAS & GST' : form.title"
+    :title="pageTitle"
     :breadcrumbs="[{ label: 'Reports', onAction: () => router.push('/reports') }]"
     size="fullWidth"
     :primary-action="form.exportsFigures
@@ -483,7 +487,7 @@ const historyHeads = computed(() => form.value.headline({}).map((h) => h.label))
           </div>
           <div v-show="!showForm" ref="sheet" class="Sheet" :class="{ Loading: loading }">
             <div class="ReportHead">
-              <h2>{{ books.name }}: {{ form.title }}</h2>
+              <h2>{{ books.name }}: {{ returnTitle }}</h2>
               <p>
                 {{ period ? `${period.label} · ${formatDay(period.from)} – ${formatDay(period.to)}` : '' }}{{ dueDate && !lodged ? ` · due ${formatDay(dueDate)}` : '' }}
                 · {{ basis === 'cash' ? 'Cash' : 'Accrual' }} basis

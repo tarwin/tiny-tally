@@ -14,6 +14,7 @@ globalThis.tjs = {
   readFile: (p) => fs.readFile(p),
   writeFile: (p, data) => fs.writeFile(p, data),
   makeDir: (p, o) => fs.mkdir(p, o),
+  readDir: async (p) => (await fs.readdir(p, { withFileTypes: true })).map((e) => ({ name: e.name, isFile: e.isFile(), isDirectory: e.isDirectory() })),
   makeTempDir: (t) => fs.mkdtemp(t.replace(/X+$/, '')),
   remove: (p) => fs.rm(p, { force: true }),
   spawn: () => {

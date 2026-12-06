@@ -11,7 +11,7 @@
 // the guidance and move the date on (RELEASING.md).
 // No tjs:* imports and no Intl here: this file ships in both.
 
-export type ReturnKind = 'bas' | 'nz-gst' | 'in-gst' | 'ca-gst' | 'uk-vat';
+export type ReturnKind = 'bas' | 'nz-gst' | 'in-gst' | 'ca-gst' | 'uk-vat' | 'generic-tax';
 
 /** Worked out from transactions, in cents, keyed by box. */
 export type ReturnFigures = Record<string, number>;
@@ -411,6 +411,42 @@ const UK_VAT: ReturnForm = {
     "Boxes 6 to 9 are in whole pounds, with pence dropped. Reverse charge, the Flat Rate Scheme and partial exemption aren't worked out here: ask your accountant if they apply to you.",
 };
 
+const GENERIC_TAX: ReturnForm = {
+  kind: 'generic-tax',
+  title: 'Tax summary',
+  short: 'Tax summary',
+  authority: 'your tax authority',
+  lodgeWhere: 'your tax authority portal or your accountant',
+  inputs: [],
+  filters: ['Sales', 'Non-taxable', 'Purchases'],
+  wholeDollars: false,
+  rows(f) {
+    const net = (f.salesTax ?? 0) - (f.purchaseTax ?? 0);
+    return [
+      { section: 'Sales', code: 'Sales', label: 'Taxable sales (before tax)', value: f.taxableSales ?? 0 },
+      { code: 'Non-taxable', label: 'Non-taxable or zero-rated sales', value: f.nonTaxableSales ?? 0 },
+      { code: 'Output', label: 'Tax collected on sales', value: f.salesTax ?? 0 },
+      ...(f.purchases || f.purchaseTax
+        ? [
+            { section: 'Purchases', code: 'Purchases', label: 'Purchases with tax (before tax)', value: f.purchases ?? 0 },
+            { code: 'Input', label: 'Tax claimed on purchases', value: f.purchaseTax ?? 0 },
+          ]
+        : []),
+      { section: 'Summary', code: 'Net', label: net >= 0 ? 'Net tax to pay' : 'Net tax refund / credit', value: Math.abs(net), grand: true },
+    ];
+  },
+  net: (f) => (f.salesTax ?? 0) - (f.purchaseTax ?? 0),
+  headline: (f) => [
+    { label: 'Tax on sales', value: f.salesTax ?? 0 },
+    { label: 'Tax on purchases', value: f.purchaseTax ?? 0 },
+  ],
+  steps: [
+    'Check the figures and review the transactions below.',
+    'Use these totals to complete your local tax return or send them to your accountant.',
+  ],
+  note: 'A generic summary from your transactions. Check local rounding and reporting rules with your accountant.',
+};
+
 /** Oldest first. When a form changes, add a rule set with its own form; when re-checked, move checkedUntil on. */
 export const RETURN_RULES: Record<ReturnKind, RuleSet[]> = {
   bas: [
@@ -463,6 +499,16 @@ export const RETURN_RULES: Record<ReturnKind, RuleSet[]> = {
       form: UK_VAT,
     },
   ],
+  'generic-tax': [
+    {
+      id: 'generic-tax-1',
+      name: 'Generic tax summary',
+      checkedAgainst: 'Your configured tax rate and codes',
+      from: '2000-01-01',
+      checkedUntil: '2099-12-31',
+      form: GENERIC_TAX,
+    },
+  ],
 };
 
 /** The rules for a period ending on `periodEnd`, and whether this version of the app has checked them. */
@@ -485,6 +531,7 @@ export const RETURN_FORMS: Record<ReturnKind, ReturnForm> = {
   'in-gst': RETURN_RULES['in-gst'][RETURN_RULES['in-gst'].length - 1].form,
   'ca-gst': RETURN_RULES['ca-gst'][RETURN_RULES['ca-gst'].length - 1].form,
   'uk-vat': RETURN_RULES['uk-vat'][RETURN_RULES['uk-vat'].length - 1].form,
+  'generic-tax': RETURN_RULES['generic-tax'][RETURN_RULES['generic-tax'].length - 1].form,
 };
 
 export function isReturnKind(v: unknown): v is ReturnKind {

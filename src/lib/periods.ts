@@ -1,5 +1,6 @@
 // Date ranges, built in the user's local calendar as YYYY-MM-DD.
 import type { TaxFrequency } from '../shared/countries';
+import { nzGstAnchor } from '../shared/dueDates';
 import { dateDisplay } from './dates';
 const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -140,10 +141,12 @@ export function taxPeriods(frequency: TaxFrequency, ys: YearStart, count = 12, n
  * The books' own tax periods. UK VAT quarters are set by HMRC and end at month
  * ends, whatever the financial year, so they run from the books' VAT quarters.
  */
-export function booksTaxPeriods(books: { country: string; taxPeriod: TaxFrequency; fiscalYearStart: YearStart; vatQuarters: string }, count = 12, now = new Date()) {
-  return books.country === 'GB'
-    ? taxPeriods(books.taxPeriod, books.vatQuarters, count, now, true)
-    : taxPeriods(books.taxPeriod, books.fiscalYearStart, count, now);
+export function booksTaxPeriods(books: { country: string; taxPeriod: TaxFrequency; fiscalYearStart: YearStart; vatQuarters: string; gstCycle?: 'odd' | 'even' }, count = 12, now = new Date()) {
+  if (books.country === 'GB') return taxPeriods(books.taxPeriod, books.vatQuarters, count, now, true);
+  if (books.country === 'NZ' && books.gstCycle) {
+    return taxPeriods(books.taxPeriod, nzGstAnchor(books.fiscalYearStart, books.gstCycle, books.taxPeriod), count, now);
+  }
+  return taxPeriods(books.taxPeriod, books.fiscalYearStart, count, now);
 }
 
 /** The same-length period immediately before [from, to] (for comparisons). */

@@ -81,7 +81,12 @@ export interface AssetIn {
   sold?: string | null;
   /** Cents; before GST when registered. */
   proceeds?: number | null;
+  /** NZ: new business asset first used on or after 22 May 2025 (20% Investment Boost). */
+  isNewAsset?: boolean;
 }
+
+/** NZ Investment Boost (Budget 2025): 20% upfront deduction for new assets first available from 22 May 2025. */
+export const NZ_INVESTMENT_BOOST_FROM = '2025-05-22';
 
 export interface AssetYear {
   id: number;
@@ -147,7 +152,9 @@ export function depreciationYear(
       const first = firstYear(a);
       if (first > y) continue;
       const soldYear = a.sold ? incomeYearOf(a.sold, yearStart) : null;
-      if (soldYear != null && soldYear < y) continue;
+      const isAuPool = country === 'AU' && a.method === 'pool';
+      // AU pool assets that still carry a residual pool balance after disposal keep depreciating in the pool.
+      if (soldYear != null && soldYear < y && !(isAuPool && (value.get(a.id) ?? 0) > 0)) continue;
       const isNew = first === y && a.openingYear == null;
       const opening = first === y ? (a.openingYear != null ? (a.openingValue ?? a.cost) : a.cost) : value.get(a.id) ?? 0;
       // Fully depreciated and still kept: nothing more to show until it's sold.
@@ -156,6 +163,12 @@ export function depreciationYear(
       const until = soldYear === y ? a.sold! : to;
       const yearIndex = y - incomeYearOf(a.bought, yearStart);
       const rate = rateOf(country, a);
+      // NZ 20% Investment Boost: 20% upfront in year 1, normal depreciation on remaining 80%.
+      const nzBoost =
+        country === 'NZ' && a.isNewAsset && a.method !== 'writeoff' && a.bought >= NZ_INVESTMENT_BOOST_FROM
+          ? Math.round(a.cost * 0.2)
+          : 0;
+      const slBase = a.cost - nzBoost;
       let dep = 0;
       switch (a.method) {
         case 'writeoff':
@@ -166,13 +179,17 @@ export function depreciationYear(
           dep = opening * (isNew ? 0.15 : 0.3);
           break;
         case 'dv':
-          dep = country === 'NZ' ? opening * rate * (months(held, to) / 12) : opening * rate * (days(held, until) / inYear);
+          dep = country === 'NZ'
+            ? (isNew && nzBoost ? nzBoost + (opening - nzBoost) * rate * (months(held, to) / 12) : opening * rate * (months(held, to) / 12))
+            : opening * rate * (days(held, until) / inYear);
           break;
         case 'pc':
           dep = a.cost * rate * (days(held, until) / inYear);
           break;
         case 'sl':
-          dep = country === 'NZ' ? a.cost * rate * (months(held, to) / 12) : a.cost * rate * (isNew || soldYear === y ? 0.5 : 1);
+          dep = country === 'NZ'
+            ? (isNew && nzBoost ? nzBoost + slBase * rate * (months(held, to) / 12) : slBase * rate * (months(held, to) / 12))
+            : a.cost * rate * (isNew || soldYear === y ? 0.5 : 1);
           break;
         case 'macrs5':
         case 'macrs7': {
@@ -181,34 +198,113 @@ export function depreciationYear(
           break;
         }
       }
-      // NZ: none in the year it's sold. Pools in AU: proceeds come off the pool instead.
-      if (soldYear === y && (country === 'NZ' || a.method === 'pool')) dep = 0;
+      // NZ: none in the year it's sold. AU pool disposals are reconciled across the whole pool below.
+      if (soldYear === y && country === 'NZ') dep = 0;
       dep = Math.max(0, Math.min(opening, Math.round(dep)));
       const closing = opening - dep;
       const pct = Math.max(0, Math.min(100, a.businessPct)) / 100;
       let disposal: AssetYear['disposal'] = null;
       if (soldYear === y) {
         const proceeds = a.proceeds ?? 0;
-        // A gain stops at the cost: anything more is a capital gain.
-        const adjustment = Math.min(proceeds, a.cost) - closing;
-        disposal = { date: a.sold!, proceeds, value: closing, adjustment, claimed: Math.round(adjustment * pct) };
+        if (isAuPool) {
+          // Reconciled against the pool balance below (ITAA 1997 Subdiv 328-D).
+          disposal = { date: a.sold!, proceeds, value: closing, adjustment: 0, claimed: 0 };
+        } else {
+          // A gain stops at the cost: anything more is a capital gain.
+          const adjustment = Math.min(proceeds, a.cost) - closing;
+          disposal = { date: a.sold!, proceeds, value: closing, adjustment, claimed: Math.round(adjustment * pct) };
+        }
       }
-      out.push({ id: a.id, name: a.name, method: a.method, opening, depreciation: dep, claimed: Math.round(dep * pct), closing: disposal ? 0 : closing, disposal, isNew });
-      value.set(a.id, disposal ? 0 : closing);
+      out.push({ id: a.id, name: a.name, method: a.method, opening, depreciation: dep, claimed: Math.round(dep * pct), closing: disposal && !isAuPool ? 0 : closing, disposal, isNew });
+      value.set(a.id, disposal && !isAuPool ? 0 : closing);
     }
-    // AU pool: when its balance at year end, before the year's depreciation, is
-    // under the write-off limit, all of it goes.
+    // AU small business pool (ITAA 1997 Subdiv 328-D):
+    // Disposals reduce the pool balance by termination value rather than causing
+    // standalone balancing adjustments. If the pool goes negative, the excess is
+    // assessable income. If positive but under the write-off limit, the whole
+    // remaining pool is written off.
     if (country === 'AU') {
-      const pool = out.filter((r) => r.method === 'pool' && !r.disposal);
-      const left = pool.reduce((t, r) => t + r.opening, 0);
-      if (left > 0 && left < limits(y).writeOff) {
-        for (const r of pool) {
-          const a = assets.find((x) => x.id === r.id)!;
-          const pct = Math.max(0, Math.min(100, a.businessPct)) / 100;
-          r.depreciation = r.opening;
-          r.claimed = Math.round(r.depreciation * pct);
-          r.closing = 0;
-          value.set(r.id, 0);
+      const pool = out.filter((r) => r.method === 'pool');
+      if (pool.length) {
+        const pctOf = (id: number) => {
+          const a = assets.find((x) => x.id === id)!;
+          return Math.max(0, Math.min(100, a.businessPct)) / 100;
+        };
+        const poolOpening = pool.reduce((t, r) => t + r.opening, 0);
+        const soldRows = pool.filter((r) => r.disposal);
+        const totalProceeds = soldRows.reduce((t, r) => t + r.disposal!.proceeds, 0);
+        const adjustedPool = poolOpening - totalProceeds;
+
+        if (adjustedPool <= 0) {
+          // Pool went negative: no depreciation, closing = 0, excess is assessable income.
+          const excess = -adjustedPool;
+          for (const r of pool) {
+            r.depreciation = 0;
+            r.claimed = 0;
+            r.closing = 0;
+            value.set(r.id, 0);
+          }
+          if (excess > 0 && soldRows.length) {
+            // Attribute assessable excess across sold rows (usually one).
+            const last = soldRows[soldRows.length - 1];
+            const pct = pctOf(last.id);
+            last.disposal!.adjustment = excess;
+            last.disposal!.claimed = Math.round(excess * pct);
+          }
+        } else if (adjustedPool < limits(y).writeOff) {
+          // Remaining pool under instant write-off limit: write off the entire adjustedPool.
+          let remainingToClaim = adjustedPool;
+          for (const r of pool) {
+            const pct = pctOf(r.id);
+            const netAvail = Math.max(0, r.opening - (r.disposal?.proceeds ?? 0));
+            const take = Math.min(remainingToClaim, netAvail);
+            r.depreciation = take;
+            r.claimed = Math.round(take * pct);
+            r.closing = 0;
+            value.set(r.id, 0);
+            remainingToClaim -= take;
+          }
+          if (remainingToClaim > 0) {
+            const target = pool.find((r) => !r.disposal) ?? pool[0];
+            const pct = pctOf(target.id);
+            target.depreciation += remainingToClaim;
+            target.claimed = Math.round(target.depreciation * pct);
+          }
+        } else {
+          // Normal pool year: 30% on existing + 15% on additions (capped at adjustedPool),
+          // and termination value reduces closing pool balance.
+          let totalDep = pool.reduce((t, r) => t + r.depreciation, 0);
+          if (totalDep > adjustedPool) {
+            let cut = totalDep - adjustedPool;
+            for (const r of pool) {
+              const take = Math.min(r.depreciation, cut);
+              r.depreciation -= take;
+              r.claimed = Math.round(r.depreciation * pctOf(r.id));
+              cut -= take;
+            }
+            totalDep = adjustedPool;
+          }
+          // Reduce closing balances by disposal proceeds (starting with each disposed row, spilling any excess into other pool rows).
+          let spill = 0;
+          for (const r of pool) {
+            const afterDep = r.opening - r.depreciation;
+            const proc = r.disposal?.proceeds ?? 0;
+            if (proc <= afterDep) {
+              r.closing = afterDep - proc;
+            } else {
+              r.closing = 0;
+              spill += proc - afterDep;
+            }
+            if (r.disposal) r.disposal.value = afterDep;
+          }
+          if (spill > 0) {
+            for (const r of pool) {
+              const take = Math.min(r.closing, spill);
+              r.closing -= take;
+              spill -= take;
+            }
+          }
+          for (const r of pool) value.set(r.id, r.closing);
         }
       }
     }

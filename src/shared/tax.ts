@@ -14,11 +14,27 @@ export type TaxCode = 'GST' | 'FRE' | 'EXP' | 'CAP' | 'INP' | 'NTR' | 'TAX' | 'N
 /** Marks categories that settle the indirect-tax liability account (GST/BAS/VAT/sales tax payments and refunds). */
 export const INDIRECT_TAX_KEY = 'indirect-tax-settlement';
 
+/** Semantic tax treatment, independent of the country's display name for the code. */
+export type TaxRole =
+  | 'standard'
+  | 'capital'
+  | 'zero'
+  | 'exempt'
+  | 'outside-scope'
+  | 'reverse-charge'
+  | 'non-reportable';
+
 export interface TaxCodeInfo {
   code: TaxCode;
   label: string;
+  /** Semantic role for reports and cross-country logic. */
+  role: TaxRole;
   /** Whether tax is charged / claimable on it. */
   taxable: boolean;
+  /** Share of tax claimable on purchases (default 100; e.g. 50 for partial credits). */
+  claimablePct?: number;
+  /** Reverse charge: buyer self-assesses output and input tax. */
+  selfAssessed?: boolean;
   /** Which sides it makes sense on. */
   sales: boolean;
   purchases: boolean;
@@ -26,23 +42,29 @@ export interface TaxCodeInfo {
 }
 
 export const TAX_CODES: TaxCodeInfo[] = [
-  { code: 'GST', label: 'GST', taxable: true, sales: true, purchases: true, help: 'Includes GST at the standard rate' },
-  { code: 'FRE', label: 'GST free', taxable: false, sales: true, purchases: true, help: 'e.g. basic food, some health and education, bank fees on purchases' },
-  { code: 'EXP', label: 'Export (GST free)', taxable: false, sales: true, purchases: false, help: 'Sales of goods or services exported overseas (G2)' },
-  { code: 'CAP', label: 'Capital purchase', taxable: true, sales: false, purchases: true, help: 'Equipment and other assets, with GST (G10)' },
-  { code: 'INP', label: 'Input taxed', taxable: false, sales: true, purchases: true, help: 'Financial supplies, residential rent, interest' },
-  { code: 'NTR', label: 'Not reportable', taxable: false, sales: true, purchases: true, help: 'Left off the tax return entirely: wages, owner drawings, loans, tax payments' },
+  { code: 'GST', label: 'GST', role: 'standard', taxable: true, sales: true, purchases: true, help: 'Includes GST at the standard rate' },
+  { code: 'FRE', label: 'GST free', role: 'zero', taxable: false, sales: true, purchases: true, help: 'e.g. basic food, some health and education, bank fees on purchases' },
+  { code: 'EXP', label: 'Export (GST free)', role: 'zero', taxable: false, sales: true, purchases: false, help: 'Sales of goods or services exported overseas (G2)' },
+  { code: 'CAP', label: 'Capital purchase', role: 'capital', taxable: true, sales: false, purchases: true, help: 'Equipment and other assets, with GST (G10)' },
+  { code: 'INP', label: 'Input taxed', role: 'exempt', taxable: false, sales: true, purchases: true, help: 'Financial supplies, residential rent, interest' },
+  { code: 'NTR', label: 'Not reportable', role: 'non-reportable', taxable: false, sales: true, purchases: true, help: 'Left off the tax return entirely: wages, owner drawings, loans, tax payments' },
   // New Zealand: GST, zero-rated, exempt and not reportable.
-  { code: 'ZER', label: 'Zero-rated', taxable: false, sales: true, purchases: true, help: 'GST at 0%: exports and other zero-rated supplies (Box 6)' },
-  { code: 'EXE', label: 'Exempt', taxable: false, sales: true, purchases: true, help: 'Financial services, interest, residential rent: left off the GST return' },
+  { code: 'ZER', label: 'Zero-rated', role: 'zero', taxable: false, sales: true, purchases: true, help: 'GST at 0%: exports and other zero-rated supplies (Box 6)' },
+  { code: 'EXE', label: 'Exempt', role: 'exempt', taxable: false, sales: true, purchases: true, help: 'Financial services, interest, residential rent: left off the GST return' },
   // UK: a sale that's outside UK VAT, such as most services to customers abroad. It still counts in Box 6.
-  { code: 'OOS', label: 'Outside the scope', taxable: false, sales: true, purchases: false, help: 'Outside UK VAT, such as most services to customers abroad (Box 6)' },
+  { code: 'OOS', label: 'Outside the scope', role: 'outside-scope', taxable: false, sales: true, purchases: false, help: 'Outside UK VAT, such as most services to customers abroad (Box 6)' },
   // US sales tax: charged on sales only; tax paid on purchases is part of the cost.
-  { code: 'TAX', label: 'Taxable', taxable: true, sales: true, purchases: false, help: 'Sales tax charged at your rate' },
-  { code: 'NON', label: 'Not taxable', taxable: false, sales: true, purchases: false, help: 'Exempt or out of state: no sales tax charged' },
+  { code: 'TAX', label: 'Taxable', role: 'standard', taxable: true, sales: true, purchases: false, help: 'Sales tax charged at your rate' },
+  { code: 'NON', label: 'Not taxable', role: 'exempt', taxable: false, sales: true, purchases: false, help: 'Exempt or out of state: no sales tax charged' },
 ];
 
 export const TAX_CODE_MAP: Record<TaxCode, TaxCodeInfo> = Object.fromEntries(TAX_CODES.map((t) => [t.code, t])) as any;
+/** Codes that carry a non-zero tax calculation. */
+export const TAXABLE_CODES: TaxCode[] = TAX_CODES.filter((t) => t.taxable).map((t) => t.code);
+
+export function isTaxableCode(v: unknown): boolean {
+  return isTaxCode(v) && TAX_CODE_MAP[v].taxable;
+}
 
 export function isTaxCode(v: unknown): v is TaxCode {
   return typeof v === 'string' && v in TAX_CODE_MAP;
@@ -80,16 +102,26 @@ export interface LineTotals {
 /** Tax that halves exactly, for GST charged half and half as CGST and SGST. */
 export const evenTax = (tax: number) => 2 * Math.round(tax / 2);
 
-export function lineTotals(line: LineInput, pricesIncludeTax: boolean, taxEnabled: boolean, ratePpm = DEFAULT_TAX_RATE_PPM, even = false): LineTotals {
+/** Claimable portion of input tax on a purchase (e.g. 50% on Canadian meals & entertainment). */
+export function claimableTax(tax: number, itcPct = 100): number {
+  if (itcPct >= 100) return tax;
+  if (itcPct <= 0) return 0;
+  return Math.round((tax * itcPct) / 100);
+}
+
+export function lineTotals(line: LineInput, pricesIncludeTax: boolean, taxEnabled: boolean, ratePpm = DEFAULT_TAX_RATE_PPM, even = false, itcPct = 100): LineTotals {
   const amount = Math.round((line.qtyMilli * line.unitPrice) / 1000);
   const code = taxEnabled ? line.taxCode : null;
   const round = (t: number) => (even ? evenTax(t) : t);
   if (pricesIncludeTax) {
-    const tax = round(taxFromInclusive(amount, code, ratePpm));
+    const rawTax = round(taxFromInclusive(amount, code, ratePpm));
+    const tax = claimableTax(rawTax, itcPct);
     return { net: amount - tax, tax, gross: amount };
   }
-  const tax = round(taxOnExclusive(amount, code, ratePpm));
-  return { net: amount, tax, gross: amount + tax };
+  const rawTax = round(taxOnExclusive(amount, code, ratePpm));
+  const tax = claimableTax(rawTax, itcPct);
+  // Any unclaimable tax stays part of the expense cost (`net`), preserving `net + tax === gross`.
+  return { net: amount + (rawTax - tax), tax, gross: amount + rawTax };
 }
 
 export function sumTotals(lines: LineTotals[]): LineTotals {

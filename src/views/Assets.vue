@@ -21,6 +21,7 @@ import {
   Page,
   Select,
   TextField,
+  ToggleSwitch,
   confirmModal,
   toast,
   type DataTableColumnType,
@@ -31,7 +32,7 @@ import { formatDay, today } from '../lib/dates';
 import { onBooksChanged } from '../lib/live';
 import { formatMoney, parseMoney, toInput } from '../lib/money';
 import { session } from '../lib/session';
-import { METHODS } from '../shared/depreciation';
+import { METHODS, NZ_INVESTMENT_BOOST_FROM } from '../shared/depreciation';
 import { incomeYearLabel, incomeYearOf } from '../shared/incomeYear';
 
 const router = useRouter();
@@ -109,6 +110,7 @@ const blank = () => ({
   broughtIn: false,
   openingYear: thisYear as number,
   openingValue: '',
+  isNewAsset: false,
   categoryId: null as number | null,
   entryId: null as number | null,
   notes: '',
@@ -123,7 +125,7 @@ function openEditor(a?: Asset) {
         id: a.id, name: a.name, bought: a.bought, cost: toInput(a.cost, books.value.currency), businessPct: String(a.businessPct),
         method: a.method, lifeYears: a.lifeYears != null ? String(a.lifeYears) : '', ratePct: a.ratePct != null ? String(a.ratePct) : '',
         broughtIn: a.openingYear != null, openingYear: a.openingYear ?? thisYear, openingValue: a.openingValue != null ? toInput(a.openingValue, books.value.currency) : '',
-        categoryId: a.categoryId, entryId: a.entryId, notes: a.notes ?? '',
+        isNewAsset: !!a.isNewAsset, categoryId: a.categoryId, entryId: a.entryId, notes: a.notes ?? '',
       }
     : blank();
   editing.value = true;
@@ -160,6 +162,7 @@ async function save() {
       ratePct: needs.value === 'rate' ? Number(f.ratePct.replace('%', '')) : null,
       openingYear: f.broughtIn ? f.openingYear : null,
       openingValue: f.broughtIn ? parseMoney(f.openingValue, books.value.currency) : null,
+      isNewAsset: country.value === 'NZ' && f.method !== 'writeoff' ? f.isNewAsset : false,
       categoryId: f.categoryId,
       entryId: f.entryId,
       notes: f.notes,
@@ -386,6 +389,12 @@ function exportCsv() {
             :help-text="country === 'AU' ? 'From the ATO\'s effective life tables, e.g. computers 4, desks 10, cars 8.' : 'The recovery period, e.g. 5 or 7 years.'" />
           <TextField v-if="needs === 'rate'" v-model="form.ratePct" label="IRD rate" suffix="%" inputmode="decimal"
             help-text="From IRD's depreciation rate finder, e.g. laptops 50% DV, office furniture 16% DV." />
+          <ToggleSwitch
+            v-if="country === 'NZ' && form.method !== 'writeoff' && form.bought >= NZ_INVESTMENT_BOOST_FROM"
+            v-model="form.isNewAsset"
+            label="New asset (20% Investment Boost)"
+            help-text="Claims 20% of the cost upfront in year one, then depreciates the remaining 80% as usual (for new assets first available from 22 May 2025)."
+          />
           <Select
             v-model="form.broughtIn"
             label="Bought before these books"

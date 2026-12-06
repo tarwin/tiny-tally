@@ -4,13 +4,13 @@ import { useRouter } from 'vue-router';
 import { Banner, Button, Card, CardSection, Icon, Page } from '@octans/ui';
 import EntryTable from '../components/EntryTable.vue';
 import MonthlyChart from '../components/MonthlyChart.vue';
-import { api, type Account, type Deadline, type EstimatedTaxInstallment, type Entry, type GstThreshold, type InvoiceList, type Summary } from '../lib/api';
+import { api, type Account, type Deadline, type Entry, type GstThreshold, type InvoiceList, type Summary } from '../lib/api';
 import { daysUntil, formatDay, today } from '../lib/dates';
 import { newEntry } from '../lib/entryEditor';
 import { useBooksVersion } from '../lib/live';
 import { formatMoney } from '../lib/money';
 import { periodRange } from '../lib/periods';
-import { session } from '../lib/session';
+import { booksProfile, session } from '../lib/session';
 
 const dataVersion = useBooksVersion();
 
@@ -89,11 +89,10 @@ async function load() {
   recent.value = r.rows;
   totalEntries.value = r.total;
   loaded.value = true;
-  void loadEstimated();
   void loadDeadlines();
 }
 
-// Australia and New Zealand: returns and instalments coming up or overdue, and the GST threshold when not registered.
+// Tax returns, instalments and contractor reports coming up or overdue, plus registration thresholds when unregistered.
 const due = ref<Deadline[]>([]);
 /** Categories the upgrade put on a tax return line without knowing them. */
 const guessed = ref<string[]>([]);
@@ -104,27 +103,15 @@ async function confirmLines() {
 const gst = ref<GstThreshold | null>(null);
 async function loadDeadlines() {
   const c = session.books?.country;
-  if (c !== 'AU' && c !== 'NZ') {
-    due.value = [];
-    gst.value = null;
-    return;
-  }
   due.value = await api.deadlines({ today: today() }).catch(() => []);
-  guessed.value = (await api.listCategories().catch(() => [])).filter((c) => c.lineGuessed && !c.archived).map((c) => c.name);
-  gst.value = session.books?.taxEnabled ? null : await api.gstThreshold(today()).catch(() => null);
-}
-
-// US: the next estimated tax payment, once it's within a month (or late).
-const estimated = ref<(EstimatedTaxInstallment & { year: number }) | null>(null);
-async function loadEstimated() {
-  if (session.books?.country !== 'US') return (estimated.value = null);
-  const y = new Date().getFullYear();
-  // Mid-January's payment belongs to last year.
-  const reports = await Promise.all([y - 1, y].map((year) => api.estimatedTaxReport({ year, today: today() }).catch(() => null)));
-  const next = reports
-    .flatMap((r) => (r?.hasCategory && r.profit > 0 ? r.installments.filter((i) => i.short > 0 && i.state !== 'paid').map((i) => ({ ...i, year: r.year })) : []))
-    .find((i) => daysUntil(i.due) <= 30 && daysUntil(i.due) >= -45);
-  estimated.value = next ?? null;
+  guessed.value =
+    c === 'AU' || c === 'NZ'
+      ? (await api.listCategories().catch(() => [])).filter((cat) => cat.lineGuessed && !cat.archived).map((cat) => cat.name)
+      : [];
+  gst.value =
+    !session.books?.taxEnabled && booksProfile().tax?.threshold
+      ? await api.taxThreshold(today()).catch(() => null)
+      : null;
 }
 
 watch(dataVersion, load);
@@ -139,16 +126,6 @@ onMounted(load);
       <Button icon="mdi:swap-horizontal" @click="newEntry('transfer')">Transfer</Button>
       <Button icon="mdi:file-document-plus-outline" @click="router.push('/invoices/new')">Invoice</Button>
     </div>
-
-    <Banner
-      v-if="estimated"
-      :status="daysUntil(estimated.due) < 0 ? 'critical' : 'info'"
-      :title="daysUntil(estimated.due) < 0 ? `Estimated tax payment ${estimated.number} was due ${formatDay(estimated.due)}` : `Estimated tax payment ${estimated.number} is due ${formatDay(estimated.due)}`"
-      class="Estimated"
-    >
-      <p>About {{ formatMoney(estimated.short, session.books!.currency) }} for {{ estimated.year }}, worked out from your profit.</p>
-      <Button @click="router.push('/reports/estimated-tax')">Estimated tax</Button>
-    </Banner>
 
     <Banner
       v-if="guessed.length"
@@ -181,13 +158,13 @@ onMounted(load);
     <Banner
       v-if="gst && gst.level !== 'under'"
       :status="gst.level === 'over' ? 'warning' : 'info'"
-      :title="gst.level === 'over' ? 'You may need to register for GST' : 'Getting close to the GST threshold'"
+      :title="gst.level === 'over' ? `You may need to register for ${gst.taxName ?? 'GST'}` : `Getting close to the ${gst.taxName ?? 'GST'} threshold`"
       class="Estimated"
     >
       <p>
-        Sales of {{ formatMoney(gst.turnover, session.books!.currency) }} in the last 12 months{{ gst.projected > gst.turnover ? `, and about ${formatMoney(gst.projected, session.books!.currency)} a year at the last three months' pace` : '' }},
+        Sales of {{ formatMoney(gst.turnover, session.books!.currency) }} in {{ gst.window === '4q' ? 'the last four quarters' : 'the last 12 months' }}{{ gst.projected > gst.turnover ? `, and about ${formatMoney(gst.projected, session.books!.currency)} a year at the last three months' pace` : '' }},
         against the {{ formatMoney(gst.threshold, session.books!.currency) }} threshold.
-        {{ gst.level === 'over' ? 'Once over (or expecting to be over in the next 12 months), you have 21 days to register.' : '' }}
+        {{ gst.level === 'over' ? (gst.note ?? '') : '' }}
       </p>
       <Button @click="router.push('/settings')">Settings</Button>
     </Banner>
