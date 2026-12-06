@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       tinyjs_tag:
-        description: "tinyjs release tag to build against"
+        description: "tinyjs release tag to build against, or 'latest' for tarwin/tinyjsapp's latest release (what the Mac build uses)"
         required: true
-        default: v0.71.1
+        default: latest
         type: string
 
 concurrency:
@@ -28,7 +28,32 @@ permissions:
   contents: read
 
 jobs:
+  # Which tinyjs: 'latest' becomes the tag of tinyjsapp's latest release, so
+  # Linux and Windows build on the same runtime as the Mac (which uses the
+  # local tinyjs) unless a tag is given.
+  tinyjs:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WANT: ${{ inputs.tinyjs_tag }}
+        run: |
+          set -euo pipefail
+          if [ "$WANT" = latest ]; then
+            tag=$(gh release view -R tarwin/tinyjsapp --json tagName -q .tagName)
+          else
+            tag="$WANT"
+            gh release view "$tag" -R tarwin/tinyjsapp >/dev/null || { echo "::error::no tinyjs release $tag"; exit 1; }
+          fi
+          echo "Building against tinyjs $tag"
+          echo "::notice::tinyjs $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   linux:
+    needs: tinyjs
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +70,7 @@ jobs:
       # binaries need nothing newer than glibc 2.35.
       - name: Build in ubuntu:22.04
         env:
-          TINYJS_TAG: ${{ inputs.tinyjs_tag }}
+          TINYJS_TAG: ${{ needs.tinyjs.outputs.tag }}
         run: |
           mkdir -p "$RUNNER_TEMP/work"
           docker run --rm \
@@ -62,6 +87,7 @@ jobs:
           retention-days: 7
 
   windows:
+    needs: tinyjs
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +100,7 @@ jobs:
       - name: Fetch tinyjs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TINYJS_TAG: ${{ inputs.tinyjs_tag }}
+          TINYJS_TAG: ${{ needs.tinyjs.outputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           gh release download $env:TINYJS_TAG -R tarwin/tinyjsapp -p tinyjs-windows-x86_64.zip -D $env:RUNNER_TEMP

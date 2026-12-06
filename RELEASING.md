@@ -17,7 +17,9 @@
    books, move it to Beta and update guide/countries.md to match.
 1. Bump `version` in `tinyjs.json` and `package.json`, commit, push to `main`.
 2. Linux and Windows: run the **release** workflow (Actions → release → Run
-   workflow, or `gh workflow run release.yml -f tinyjs_tag=v0.71.1`). It
+   workflow, or `gh workflow run release.yml`). It builds against tinyjsapp's latest
+   release by default, the same tinyjs the Mac build uses if your local
+   tinyjsapp is up to date; pass `-f tinyjs_tag=v0.80.0` to pin one. It
    builds Linux x86_64 + arm64 in an ubuntu:22.04 container (glibc 2.35
    floor) and Windows x64 (smoke-tested), and uploads them to a **draft**
    release `v<version>`.
