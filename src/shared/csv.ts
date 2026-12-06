@@ -14,7 +14,7 @@ export function toCsv(rows: Cell[][]) {
   return rows.map((r) => r.map(escape).join(',')).join('\r\n') + '\r\n';
 }
 
-/** Cents → "1234.50" (spreadsheet-friendly, no currency symbol). */
-export function csvMoney(minor: number) {
-  return (minor / 100).toFixed(2);
+/** Minor units → "1234.50" (or "1234" for 0-decimal currencies, spreadsheet-friendly). */
+export function csvMoney(minor: number, digits = 2) {
+  return (minor / 10 ** digits).toFixed(digits);
 }

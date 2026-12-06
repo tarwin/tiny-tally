@@ -105,11 +105,13 @@ export const TABLES: Record<string, string> = {
   meta: 'Setting',
   tax_rates: 'Sales tax rate',
   trips: 'Trip',
+  assets: 'Asset',
 };
 
 /** Cents columns, shown as money. */
 const MONEY = new Set([
   'amount', 'tax_amount', 'opening_balance', 'statement_balance', 'net', 'tax', 'total', 'unit_price', 'w1', 'w2', 't7',
+  'cost', 'opening_value', 'proceeds',
 ]);
 /** Columns that only link rows together or are bookkeeping; left out of the diff. */
 const HIDDEN = new Set(['id', 'created_at', 'sort', 'rec_id', 'to_rec_id', 'figures']);
@@ -126,6 +128,8 @@ const FIELD_NAMES: Record<string, string> = {
   period_start: 'from', period_end: 'to', lodged_at: 'lodged', sent_at: 'sent', completed_at: 'completed',
   tax_rate_id: 'sales tax rate', tax_rate_ppm: 'rate', rate_ppm: 'rate', is_1099: 'gets a 1099', legal_name: 'legal name',
   tin: 'TIN', tax_exempt: 'tax exempt', distance_tenths: 'distance', from_place: 'from', to_place: 'to',
+  business_pct: 'business use %', life_years: 'effective life (years)', opening_year: 'opening year',
+  opening_value: 'opening value', sale_entry_id: 'sale transaction',
 };
 
 export function fieldName(key: string) {

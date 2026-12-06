@@ -20,6 +20,7 @@ import { all, getBooks } from './db';
 import { SYSTEM_ACCOUNTS, journalLinesTo } from './journals';
 import { getSettings } from './settings';
 import { countryProfile } from '../src/shared/countries';
+import { INDIRECT_TAX_KEY } from '../src/shared/tax';
 
 export type LedgerType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
 
@@ -52,21 +53,21 @@ function chart() {
   for (const a of [AR, AP, GST, OPENING]) accounts.set(a.key, a);
   // Only manual journals post to these; they show once they have a balance.
   for (const key of ['accruals', 'prepayments', 'accumdep'] as const) accounts.set(key, { key, ...SYSTEM_ACCOUNTS[key] });
-  const money = all<any>(db, 'SELECT id, name, kind, opening_balance, opening_date FROM accounts');
+  const money = all<any>(db, 'SELECT id, name, kind, holds, opening_balance, opening_date FROM accounts');
   for (const a of money) {
     accounts.set(`acct:${a.id}`, {
       key: `acct:${a.id}`,
       name: a.name,
-      type: a.kind === 'credit_card' ? 'liability' : 'asset',
-      group: a.kind === 'credit_card' ? 'Credit cards' : 'Bank and cash',
+      type: a.holds === 'no-abn' || a.kind === 'credit_card' ? 'liability' : 'asset',
+      group: a.holds === 'no-abn' ? 'Tax' : a.holds === 'client-wht' ? 'Tax paid in advance' : a.kind === 'credit_card' ? 'Credit cards' : 'Bank and cash',
     });
   }
-  const cats = all<any>(db, 'SELECT id, name, kind, class FROM categories');
+  const cats = all<any>(db, 'SELECT id, name, kind, class, report_line AS reportLine FROM categories');
   const catKey = new Map<number, string>();
   for (const c of cats) {
     let acct: LedgerAccount;
     if (c.class === 'pnl') acct = { key: `cat:${c.id}`, name: c.name, type: c.kind, group: c.kind === 'income' ? 'Income' : 'Expenses' };
-    else if (c.class === 'tax' && /gst|bas|sales tax/i.test(c.name)) acct = GST;
+    else if (c.class === 'tax' && (c.reportLine === INDIRECT_TAX_KEY || /gst|bas|vat|sales tax/i.test(c.name))) acct = GST;
     else if (c.class === 'tax') acct = { key: `cat:${c.id}`, name: c.name, type: 'asset', group: 'Tax paid in advance' };
     else if (c.class === 'loan') acct = { key: 'loans', name: 'Loans', type: 'liability', group: 'Loans' };
     else if (c.class === 'owner') acct = { key: `cat:${c.id}`, name: c.name, type: 'equity', group: 'Equity' };

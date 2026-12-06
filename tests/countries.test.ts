@@ -9,7 +9,7 @@ test('ABN checksum', () => {
   const { check } = COUNTRIES.AU.taxId;
   assert.equal(check(''), null);
   assert.equal(check('51 824 753 556'), null);
-  assert.match(check('51 824 753 557')!, /doesn't look right/);
+  assert.match(check('51 824 753 557')!, /doesn't check out/);
   assert.match(check('5182475355')!, /11 digits/);
 });
 
@@ -63,8 +63,9 @@ test('every US P&L category is on a Schedule C line of its own kind', () => {
   for (const kind of ['income', 'expense'] as const) {
     for (const c of COUNTRIES.US.categories[kind]) {
       if (c.class) {
-        // Only the estimated tax payments category carries a marker.
-        assert.equal(c.reportLine, c.name === 'Income Tax Payment' ? 'estimated-tax' : undefined, c.name);
+        // Off-P&L categories carry markers only for estimated tax and indirect-tax settlement.
+        const expected = c.name === 'Income Tax Payment' ? 'estimated-tax' : c.name === 'Sales Tax Payment' ? 'indirect-tax-settlement' : undefined;
+        assert.equal(c.reportLine, expected, c.name);
         continue;
       }
       assert.ok(isScheduleCKey(c.reportLine), c.name);

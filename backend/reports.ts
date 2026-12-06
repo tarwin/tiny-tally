@@ -128,8 +128,11 @@ export function cashFlow(p: { from: string; to: string }) {
   const rows = all<{ class: string; id: number; name: string; amount: number }>(db,
     `SELECT COALESCE(c.class, 'pnl') AS class, COALESCE(c.id, 0) AS id, COALESCE(c.name, 'Uncategorised') AS name,
             SUM(CASE l.kind WHEN 'income' THEN l.gross ELSE -l.gross END) AS amount
-     FROM ledger_cash l LEFT JOIN categories c ON c.id = l.category_id
-     WHERE l.entry_id IS NOT NULL AND l.date BETWEEN ? AND ?
+     FROM ledger_cash l
+     JOIN entries e ON e.id = l.entry_id
+     JOIN accounts a ON a.id = e.account_id
+     LEFT JOIN categories c ON c.id = l.category_id
+     WHERE a.holds IS NULL AND l.date BETWEEN ? AND ?
      GROUP BY c.id
      ORDER BY c.name`, p.from, p.to);
   const byClass = (...classes: string[]) => rows.filter((r) => classes.includes(r.class) && r.amount !== 0).map((r) => ({ label: r.name, amount: r.amount }));
@@ -137,29 +140,53 @@ export function cashFlow(p: { from: string; to: string }) {
   const pnl = one<{ received: number; paid: number }>(db,
     `SELECT COALESCE(SUM(CASE WHEN l.kind = 'income' THEN l.gross END), 0) AS received,
             COALESCE(SUM(CASE WHEN l.kind = 'expense' THEN l.gross END), 0) AS paid
-     FROM ledger_cash l LEFT JOIN categories c ON c.id = l.category_id
-     WHERE l.entry_id IS NOT NULL AND l.date BETWEEN ? AND ? AND COALESCE(c.class, 'pnl') = 'pnl'`, p.from, p.to)!;
+     FROM ledger_cash l
+     JOIN entries e ON e.id = l.entry_id
+     JOIN accounts a ON a.id = e.account_id
+     LEFT JOIN categories c ON c.id = l.category_id
+     WHERE a.holds IS NULL AND l.date BETWEEN ? AND ? AND COALESCE(c.class, 'pnl') = 'pnl'`, p.from, p.to)!;
+  // Transfers between real cash accounts and tax-holding accounts move real cash.
+  const holdTransfers = all<{ label: string; amount: number }>(db,
+    `SELECT CASE WHEN a.holds IS NOT NULL THEN a.name ELSE ta.name END AS label,
+            SUM(CASE WHEN a.holds IS NOT NULL THEN e.amount ELSE -e.amount END) AS amount
+     FROM entries e
+     JOIN accounts a ON a.id = e.account_id
+     JOIN accounts ta ON ta.id = e.to_account_id
+     WHERE e.kind = 'transfer' AND (a.holds IS NULL) <> (ta.holds IS NULL) AND e.date BETWEEN ? AND ?
+     GROUP BY label
+     ORDER BY label`, p.from, p.to).filter((r) => r.amount !== 0);
   const section = (lines: { label: string; amount: number }[]) => ({ lines, total: lines.reduce((t, l) => t + l.amount, 0) });
   const operating = section([
     { label: 'Received from customers and other income', amount: pnl.received },
     { label: 'Paid to suppliers and for expenses', amount: -pnl.paid },
     ...byClass('tax'),
+    ...holdTransfers,
   ].filter((l) => l.amount !== 0));
   const investing = section(byClass('asset'));
   const financing = section(byClass('owner', 'loan'));
 
-  // Cash on hand: opening balances of accounts already tracked, plus every movement so far.
+  // Cash on hand: opening balances of real money accounts already tracked, plus every movement so far.
   const cashOn = (date: string) => one<{ n: number }>(db,
-    `SELECT COALESCE((SELECT SUM(opening_balance) FROM accounts WHERE opening_date <= ?1), 0)
-          + COALESCE((SELECT SUM(CASE kind WHEN 'income' THEN amount WHEN 'expense' THEN -amount ELSE 0 END)
-                      FROM entries WHERE date <= ?1), 0) AS n`, date)!.n;
+    `SELECT COALESCE((SELECT SUM(opening_balance) FROM accounts WHERE holds IS NULL AND opening_date <= ?1), 0)
+          + COALESCE((SELECT SUM(
+              CASE
+                WHEN e.kind = 'income' AND a.holds IS NULL THEN e.amount
+                WHEN e.kind = 'expense' AND a.holds IS NULL THEN -e.amount
+                WHEN e.kind = 'transfer' AND a.holds IS NULL AND ta.holds IS NOT NULL THEN -e.amount
+                WHEN e.kind = 'transfer' AND a.holds IS NOT NULL AND ta.holds IS NULL THEN e.amount
+                ELSE 0
+              END)
+              FROM entries e
+              JOIN accounts a ON a.id = e.account_id
+              LEFT JOIN accounts ta ON ta.id = e.to_account_id
+              WHERE e.date <= ?1), 0) AS n`, date)!.n;
   const dayBefore = (() => {
     const d = new Date(Date.UTC(Number(p.from.slice(0, 4)), Number(p.from.slice(5, 7)) - 1, Number(p.from.slice(8, 10)) - 1));
     return d.toISOString().slice(0, 10);
   })();
   // Accounts that started being tracked during the period bring their opening balance with them.
   const started = one<{ n: number }>(db,
-    'SELECT COALESCE(SUM(opening_balance), 0) AS n FROM accounts WHERE opening_date BETWEEN ? AND ?', p.from, p.to)!.n;
+    'SELECT COALESCE(SUM(opening_balance), 0) AS n FROM accounts WHERE holds IS NULL AND opening_date BETWEEN ? AND ?', p.from, p.to)!.n;
   const net = operating.total + investing.total + financing.total;
   return { operating, investing, financing, net, opening: cashOn(dayBefore), started, closing: cashOn(p.to) };
 }

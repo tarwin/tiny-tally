@@ -13,7 +13,7 @@ import { all, getBooks, one, run } from './db';
 import { changedSince } from './entries';
 import { assertUnlocked, getSettings, updateSettings, type BooksSettings } from './settings';
 import { TAX_CODE_MAP, evenTax, lineRateOr, lineTotals, sumTotals, taxCodeOr, type TaxCode } from '../src/shared/tax';
-import { carryingValue, foreignBalance, isCurrency, toBooks } from '../src/shared/currency';
+import { carryingValue, currencyDigits, foreignBalance, isCurrency, toBooks } from '../src/shared/currency';
 import { EXPORT_PLACE, gstNumberError, gstSplit, gstinState, isInState, placeFor } from '../src/shared/india';
 import { isCaProvince } from '../src/shared/canada';
 import { countryProfile, defaultLineRate } from '../src/shared/countries';
@@ -263,7 +263,10 @@ function settledOn(id: number) {
   return { paid, alloc, settled: paid + alloc };
 }
 
-const money = (c: number) => (c / 100).toFixed(2);
+const money = (c: number, currency = getSettings().currency) => {
+  const d = currencyDigits(currency);
+  return (c / 10 ** d).toFixed(d);
+};
 
 /** India: the books' GST state, set in Settings or read from the GSTIN. */
 function homeStateOf(settings: BooksSettings) {
@@ -597,7 +600,7 @@ export function recordPayment(p: { invoiceId: number; date: string; amount: numb
   const balance = inv.total - settledOn(inv.id).settled;
   const fxPayment = type === 'invoice' && !!inv.currency;
   const doc = { total: inv.total, fcTotal: inv.fc_total, balance };
-  if (fxPayment && entered > foreignBalance(doc)) throw new Error(`That's more than the ${money(foreignBalance(doc))} ${inv.currency} still owing.`);
+  if (fxPayment && entered > foreignBalance(doc)) throw new Error(`That's more than the ${money(foreignBalance(doc), inv.currency)} ${inv.currency} still owing.`);
   const amount = fxPayment ? carryingValue(entered, doc) : entered;
   const received = fxPayment ? Math.round(Number(p.received)) : amount;
   if (!Number.isFinite(received) || received <= 0) throw new Error(`Enter what landed in ${getSettings().currency}.`);

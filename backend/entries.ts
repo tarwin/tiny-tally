@@ -3,7 +3,7 @@ import { all, getBooks, one, run } from './db';
 import { empty, insertValues, join, raw, set, sql, type Sql } from './sql';
 import { assertUnlocked, getSettings } from './settings';
 import { TAX_CODE_MAP, isTaxCode, lineRateOr, taxCodeOr, taxFromInclusive, type TaxCode } from '../src/shared/tax';
-import { countryProfile, defaultLineRate } from '../src/shared/countries';
+import { abnError, countryProfile, defaultLineRate } from '../src/shared/countries';
 import { gstinError, isInState } from '../src/shared/india';
 import { isCaProvince } from '../src/shared/canada';
 import { resolveTaxRate } from './usTax';
@@ -437,15 +437,7 @@ export interface ContactInput {
   whtRatePpm?: number | null;
 }
 
-/** An ABN is 11 digits that pass the ATO's check: take 1 from the first digit, weight, and the sum divides by 89. */
-export function abnError(abn: string | null) {
-  if (!abn) return null;
-  const d = abn.replace(/\s/g, '');
-  if (!/^\d{11}$/.test(d)) return 'An ABN is 11 digits.';
-  const w = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
-  const sum = [...d].reduce((s, c, i) => s + (Number(c) - (i === 0 ? 1 : 0)) * w[i], 0);
-  return sum % 89 === 0 ? null : "That ABN doesn't check out. Look it up on ABN Lookup.";
-}
+export { abnError };
 
 /** 12 345 678 901, the way the ABR shows it. */
 const tidyAbn = (abn: string | null) => {

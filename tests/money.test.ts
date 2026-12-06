@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { formatMoney, parseMoney, parseRate, ratePercent } from '../src/lib/money.ts';
+import { parseAmount } from '../src/lib/import/parse.ts';
+import { parseOfx } from '../src/lib/import/ofx.ts';
 
 test('tax rates typed as a percent', () => {
   assert.equal(parseRate('8.875'), 88_750);
@@ -24,4 +26,20 @@ test('amounts typed or pasted', () => {
     ['4.d', null], ['12abc34', null], ['abc', null], ['', null], ['-', null], ['.', null], ['12 apples', null],
   ];
   for (const [text, want] of cases) assert.equal(parseMoney(text, 'AUD'), want, text);
+});
+
+test('parseAmount and OFX handle 0, 2 and 3 decimal currencies', () => {
+  assert.equal(parseAmount('¥1,500', 0), 1500);
+  assert.equal(parseAmount('1500.00', 0), 1500);
+  assert.equal(parseAmount('1,500,000', 0), 1500000);
+  assert.equal(parseAmount('$1,234.56', 2), 123456);
+  assert.equal(parseAmount('1.234,56', 2), 123456);
+  assert.equal(parseAmount('1,234', 2), 123400);
+  assert.equal(parseAmount('12.345', 3), 12345);
+  assert.equal(parseAmount('1,234.500', 3), 1234500);
+  assert.equal(parseAmount('1,234', 3), 1234000);
+  const ofx = '<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>JPY<ACCTID>1234<STMTTRN><DTPOSTED>20260501<TRNAMT>-1500<NAME>Coffee<FITID>1</STMTTRN><BALAMT>8500</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>';
+  const batch = parseOfx(ofx);
+  assert.equal(batch.entries[0].amount, 1500);
+  assert.equal(batch.accounts[0].openingBalance, 10000);
 });

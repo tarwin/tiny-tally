@@ -11,6 +11,9 @@ import type { CountryTax } from './countries';
 
 export type TaxCode = 'GST' | 'FRE' | 'EXP' | 'CAP' | 'INP' | 'NTR' | 'TAX' | 'NON' | 'ZER' | 'EXE' | 'OOS';
 
+/** Marks categories that settle the indirect-tax liability account (GST/BAS/VAT/sales tax payments and refunds). */
+export const INDIRECT_TAX_KEY = 'indirect-tax-settlement';
+
 export interface TaxCodeInfo {
   code: TaxCode;
   label: string;

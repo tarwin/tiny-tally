@@ -18,7 +18,7 @@ import { CLASS_INFO, classOptions } from '../lib/categoryClass';
 import { useFillHeight } from '../lib/fillHeight';
 import { onBooksChanged } from '../lib/live';
 import { booksProfile, booksTax, session } from '../lib/session';
-import { taxCodeLabel, taxCodeOr, taxCodesFor, tracksTax } from '../shared/tax';
+import { INDIRECT_TAX_KEY, taxCodeLabel, taxCodeOr, taxCodesFor, tracksTax } from '../shared/tax';
 import { SCHEDULE_C_LINES, SCHEDULE_C_MAP } from '../shared/scheduleC';
 import { incomeReturnFor } from '../shared/incomeReturnLines';
 
@@ -54,7 +54,13 @@ const columns = computed<DataTableColumnType[]>(() => [
         label: returnName.value,
         width: 240,
         format: (v: string | null, row: Category) =>
-          v === 'estimated-tax' ? instalmentWord.value : row.class !== 'pnl' ? '' : `${lineText(v)}${row.lineGuessed ? ' (guessed: check)' : ''}`,
+          v === 'estimated-tax'
+            ? instalmentWord.value
+            : v === INDIRECT_TAX_KEY
+            ? `${booksProfile().tax?.name ?? 'Tax'} settlement`
+            : row.class !== 'pnl'
+            ? ''
+            : `${lineText(v)}${row.lineGuessed ? ' (guessed: check)' : ''}`,
       }]
     : []),
   { key: 'uses', label: 'Transactions', type: 'integer' as const, width: 140 },
@@ -73,6 +79,13 @@ function lineText(v: string | null) {
 }
 const lineHelp = (v: string | null) => (v === 'form-4797' ? FORM_4797.description : v ? (usesScheduleC.value ? SCHEDULE_C_MAP[v]?.help : otherMap.value.get(v)?.help) : undefined);
 const instalmentWord = computed(() => ({ US: 'Estimated tax payments (Form 1040-ES)', AU: 'PAYG instalments', NZ: 'Provisional tax payments' } as Record<string, string>)[session.books?.country ?? 'US']);
+const isIndirectSettlement = computed(() => form.value.reportLine === INDIRECT_TAX_KEY);
+function setIndirectTax(on: boolean) {
+  form.value.reportLine = on ? INDIRECT_TAX_KEY : form.value.reportLine === INDIRECT_TAX_KEY ? null : form.value.reportLine;
+}
+function setEstimatedTax(on: boolean) {
+  form.value.reportLine = on ? 'estimated-tax' : form.value.reportLine === 'estimated-tax' ? null : form.value.reportLine;
+}
 
 /** US: gains on business property sold go on Form 4797, not Schedule C. */
 const FORM_4797 = { label: 'Form 4797 (not Schedule C)', value: 'form-4797', description: 'Gains on equipment and other business property sold.' };
@@ -249,11 +262,19 @@ const maxHeight = useFillHeight(tableBox);
             show-description
             :help-text="lineHelp(form.reportLine) ?? `Where this category's total goes on your ${returnName}.`"
           />
-          <template v-if="form.class === 'tax' && form.kind === 'expense'">
+          <template v-if="form.class === 'tax' && booksProfile().tax">
+            <ToggleSwitch
+              :model-value="isIndirectSettlement"
+              :label="`${booksProfile().tax!.name} ${form.kind === 'income' ? 'refunds' : 'payments'} go here`"
+              @update:model-value="setIndirectTax"
+            />
+            <p class="subdued Hint">Clears the {{ booksProfile().tax!.account }} balance on your Balance Sheet.</p>
+          </template>
+          <template v-if="usesReturn && form.class === 'tax' && form.kind === 'expense'">
             <ToggleSwitch
               :model-value="form.reportLine === 'estimated-tax'"
               :label="`${instalmentWord} go here`"
-              @update:model-value="(on: boolean) => (form.reportLine = on ? 'estimated-tax' : null)"
+              @update:model-value="setEstimatedTax"
             />
             <p class="subdued Hint">The {{ usesScheduleC ? 'Estimated tax' : instalmentWord }} report counts payments in this category.</p>
           </template>

@@ -850,4 +850,12 @@ export const migrations: string[] = [
     UNION ALL
     SELECT NULL, NULL, date, kind, category_id, NULL, gross, 0, 'NTR', memo FROM journal_amounts;
   `,
+  // v29: mark indirect-tax payment and refund categories explicitly so the
+  // ledger and tax return payment modal don't guess from the name (UK's VAT
+  // Payment / VAT Refund missed the old gst|bas|sales tax check).
+  `
+  UPDATE categories SET report_line = 'indirect-tax-settlement'
+    WHERE class = 'tax' AND report_line IS NULL
+      AND (lower(name) LIKE '%gst%' OR lower(name) LIKE '%bas%' OR lower(name) LIKE '%vat%' OR lower(name) LIKE '%sales tax%');
+  `,
 ];

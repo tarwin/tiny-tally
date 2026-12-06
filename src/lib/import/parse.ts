@@ -58,10 +58,11 @@ export function booksDateOrder(country: string): DateOrder {
 }
 
 /**
- * Money text to signed cents: "$1,234.56", "-12.30", "(45.00)", "12.30 CR",
- * "1.234,56" (European). Returns null when there's no number.
+ * Money text to signed minor units: "$1,234.56", "-12.30", "(45.00)", "12.30 CR",
+ * "1.234,56" (European), "¥1,500" (0-decimal), "12.345" (3-decimal). Returns null
+ * when there's no number.
  */
-export function parseAmount(raw: string): number | null {
+export function parseAmount(raw: string, digits = 2): number | null {
   let s = String(raw ?? '').trim().replace(/^"|"$/g, '');
   if (!s) return null;
   let neg = false;
@@ -84,20 +85,36 @@ export function parseAmount(raw: string): number | null {
   }
   s = s.replace(/[^\d.,]/g, '');
   if (!/\d/.test(s)) return null;
-  // Decide which separator is the decimal point: the last one, if 1–2 digits follow it.
+  // Decide which separator is the decimal point: the last one, if it occurs
+  // once and the trailing digit count fits the currency (avoiding 3-digit
+  // thousands groups like "1,234").
   const lastDot = s.lastIndexOf('.');
   const lastComma = s.lastIndexOf(',');
   const dec = Math.max(lastDot, lastComma);
+  const sepChar = dec >= 0 ? s[dec] : '';
+  const fracLen = dec >= 0 ? s.length - dec - 1 : 0;
+  const uniqueSep = dec >= 0 && s.indexOf(sepChar) === dec;
+  const isDecimal =
+    uniqueSep &&
+    fracLen > 0 &&
+    (digits === 0
+      ? fracLen <= 2
+      : fracLen <= digits && !(fracLen === 3 && sepChar === ',' && lastDot < 0));
   let whole = s;
   let frac = '';
-  if (dec >= 0 && s.length - dec - 1 <= 2 && s.length - dec - 1 > 0) {
+  if (isDecimal) {
     whole = s.slice(0, dec);
     frac = s.slice(dec + 1);
   }
   whole = whole.replace(/[.,]/g, '');
-  const cents = Number(whole || '0') * 100 + Number(frac.padEnd(2, '0') || '0');
-  if (!Number.isFinite(cents)) return null;
-  return neg ? -cents : cents;
+  const minor =
+    digits === 0
+      ? isDecimal
+        ? Math.round(Number(`${whole || '0'}.${frac}`))
+        : Number(whole || '0')
+      : Number(whole || '0') * 10 ** digits + Number(frac.padEnd(digits, '0') || '0');
+  if (!Number.isFinite(minor)) return null;
+  return neg ? -minor : minor;
 }
 
 /** RFC 4180 CSV, with the delimiter sniffed from the first line (comma, semicolon or tab). */

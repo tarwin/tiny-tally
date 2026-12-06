@@ -98,8 +98,8 @@ const sections = computed<NavigationSectionType[]>(() => [
     ],
   },
   {
-    id: 'books',
-    title: 'Books',
+    id: 'tools',
+    title: 'Tools',
     items: [
       { id: 'import', label: 'Import', icon: 'mdi:tray-arrow-down', url: '/import' },
       { id: 'activity', label: 'Activity', icon: 'mdi:history', url: '/activity' },

@@ -6,7 +6,8 @@ import { saveContact, saveEntry } from '../backend/entries.ts';
 import { creditInvoice, getInvoice, recordPayment, saveInvoice } from '../backend/invoices.ts';
 import { listItems, saveItem } from '../backend/items.ts';
 import { caGstReport, saveTaxReturn, taxReturnReport, ukVatReport } from '../backend/reports.ts';
-import { updateSettings } from '../backend/settings.ts';
+import { balanceSheet } from '../backend/ledger.ts';
+import { getSettings, updateSettings } from '../backend/settings.ts';
 import { getBooks, one } from '../backend/db.ts';
 import { booksTaxPeriods } from '../src/lib/periods.ts';
 import { businessNumberError, caRatePpm, isCaProvince } from '../src/shared/canada.ts';
@@ -280,5 +281,24 @@ test('India is unchanged by Canada: its places and rates stay its own', () => {
 test('every country has a return checked for this period, where it has a form', () => {
   assert.equal(rulesFor('ca-gst', '2026-12-31').status, 'checked');
   assert.equal(rulesFor('uk-vat', '2026-12-31').status, 'checked');
+});
+
+test('UK VAT payment clears the VAT liability on the balance sheet, and default basis follows the country', async () => {
+  for (const [country, want] of [['AU', 'cash'], ['NZ', 'cash'], ['US', 'cash'], ['GB', 'accrual'], ['CA', 'accrual'], ['IN', 'accrual']] as const) {
+    const b = await makeBooks({ name: 'Test', country, fiscalYearStart: COUNTRIES[country].fiscalYearStart, taxEnabled: true });
+    b.run(() => assert.equal(getSettings().taxBasis, want, country));
+    b.close();
+  }
+  await books('GB', ({ services, account }) => {
+    const c = customer('Leeds Co');
+    invoice(c, services, [{ unitPrice: 100_000 }]); // £1,000 + £200 VAT
+    const vatPay = one<{ id: number }>(getBooks().db, "SELECT id FROM categories WHERE name = 'VAT Payment'")!.id;
+    saveEntry({ date: '2026-07-15', kind: 'expense', amount: 20_000, accountId: account, categoryId: vatPay });
+    const bs = balanceSheet({ asOf: '2026-07-31', yearStart: '2026-04-06' });
+    const taxLiab = bs.liabilities.find((g) => g.group === 'Tax');
+    const taxAsset = bs.assets.find((g) => g.group === 'Tax paid in advance');
+    assert.equal(taxLiab, undefined, 'VAT liability should be settled to zero');
+    assert.equal(taxAsset, undefined, 'VAT payment must not create a Tax paid in advance asset');
+  });
 });
 

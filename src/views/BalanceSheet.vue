@@ -24,6 +24,8 @@ const taxNote = computed(() => {
     ? "VAT is what you've collected less what you've reclaimed and paid HMRC."
     : tax.report === 'bas'
     ? "GST is what you've collected less what you've claimed and paid the ATO."
+    : tax.report === 'nz-gst'
+    ? "GST is what you've collected less what you've claimed and paid IRD."
     : `${tax.account} is what you've collected less what you've paid the state.`;
 });
 const money = (v: number) => formatMoney(v, books.value.currency);

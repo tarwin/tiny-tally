@@ -7,7 +7,7 @@
 // and the GST return, the US a flat sales tax (or none), India GST split by
 // state with zero-rated exports (india.ts), Canada GST/HST at the customer's
 // province's rate (canada.ts), and the UK VAT at a rate per line (uk.ts).
-import type { TaxCode, TaxCodeInfo } from './tax';
+import { INDIRECT_TAX_KEY, type TaxCode, type TaxCodeInfo } from './tax';
 import { CA_RATES, businessNumberError, caRatePpm, caTaxWord } from './canada';
 import { EXPORT_PLACE, GST_RATES, gstHeads, gstRateText, gstinError } from './india';
 import { VAT_RATES, vatNumberError } from './uk';
@@ -61,6 +61,8 @@ export interface CountryTax {
   rateFollowsPlace?: boolean;
   /** Tax falls due when the invoice is issued, so there's no cash basis to choose (India, Canada). */
   accrualOnly?: boolean;
+  /** The accounting basis new books start on: 'cash' or 'accrual'. */
+  defaultBasis: 'cash' | 'accrual';
   /** The ledger account the tax sits in. */
   account: string;
   /** The tax report the books prepare. */
@@ -103,13 +105,13 @@ export interface SeedCategory {
 }
 
 /** ABNs are 11 digits with a weighted checksum; catch typos early. */
-function abnError(abn: string) {
-  const digits = abn.replace(/\s/g, '');
+export function abnError(abn: string | null | undefined) {
+  const digits = (abn ?? '').replace(/\s/g, '');
   if (!digits) return null;
   if (!/^\d{11}$/.test(digits)) return 'An ABN is 11 digits.';
   const w = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
   const sum = [...digits].reduce((t, d, i) => t + (Number(d) - (i === 0 ? 1 : 0)) * w[i], 0);
-  return sum % 89 === 0 ? null : "That ABN doesn't look right. Check for a typo.";
+  return sum % 89 === 0 ? null : "That ABN doesn't check out. Check for a typo.";
 }
 
 /** IRD numbers (used as the GST number) are 8 or 9 digits with a check digit. */
@@ -161,16 +163,16 @@ function categories(o: SeedOptions) {
       ...(o.lines?.[name] ? { reportLine: o.lines[name] } : {}),
     }));
   // Off Profit & Loss, and never on a tax return.
-  const off = (name: string, cls: NonNullable<SeedCategory['class']>): SeedCategory => ({
+  const off = (name: string, cls: NonNullable<SeedCategory['class']>, reportLine?: string): SeedCategory => ({
     name,
     taxCode: o.fallback && 'NTR',
     class: cls,
-    ...(o.lines?.[name] ? { reportLine: o.lines[name] } : {}),
+    ...(reportLine || o.lines?.[name] ? { reportLine: reportLine ?? o.lines?.[name] } : {}),
   });
   return {
     income: [
       ...make(['Sales', 'Services', 'Interest Income', 'Other Income'], 'income'),
-      ...(o.taxRefund ? [off(o.taxRefund, 'tax')] : []),
+      ...(o.taxRefund ? [off(o.taxRefund, 'tax', INDIRECT_TAX_KEY)] : []),
       off('Owner Contribution', 'owner'),
       off('Loan Received', 'loan'),
     ],
@@ -192,7 +194,7 @@ function categories(o: SeedOptions) {
         ...(o.extraExpenses ?? []),
         'Uncategorised Expense',
       ].filter((n) => !o.withoutExpenses?.includes(n)), 'expense'),
-      ...(o.taxPayment ? [off(o.taxPayment, 'tax')] : []),
+      ...(o.taxPayment ? [off(o.taxPayment, 'tax', INDIRECT_TAX_KEY)] : []),
       off('Income Tax Payment', 'tax'),
       off('Owner Drawings', 'owner'),
       ...(o.offExpenses ?? []).map((c) => off(c.name, c.class)),
@@ -221,6 +223,7 @@ export const COUNTRIES: Record<Country, CountryProfile> = {
       adjustmentNote: true,
       codes: ['GST', 'FRE', 'EXP', 'CAP', 'INP', 'NTR'],
       defaultCode: { sales: 'GST', purchases: 'GST' },
+      defaultBasis: 'cash',
       account: 'GST',
       report: 'bas',
       frequencies: [
@@ -283,6 +286,7 @@ export const COUNTRIES: Record<Country, CountryProfile> = {
       adjustmentNote: false,
       codes: ['GST', 'ZER', 'EXE', 'NTR'],
       defaultCode: { sales: 'GST', purchases: 'GST' },
+      defaultBasis: 'cash',
       account: 'GST',
       report: 'nz-gst',
       // Periods line up with the balance date (IR375). IRD's default is 2-monthly.
@@ -351,6 +355,7 @@ export const COUNTRIES: Record<Country, CountryProfile> = {
       defaultCode: { sales: 'GST', purchases: 'GST' },
       lineRates: GST_RATES,
       accrualOnly: true,
+      defaultBasis: 'accrual',
       account: 'GST',
       report: 'in-gst',
       frequencies: [
@@ -396,6 +401,7 @@ export const COUNTRIES: Record<Country, CountryProfile> = {
       lineRates: CA_RATES,
       rateFollowsPlace: true,
       accrualOnly: true,
+      defaultBasis: 'accrual',
       account: 'GST/HST',
       report: 'ca-gst',
       frequencies: [
@@ -440,6 +446,7 @@ export const COUNTRIES: Record<Country, CountryProfile> = {
         NTR: { label: 'Not reportable', help: 'Left off the return: wages, owner drawings, loans, tax payments' },
       },
       lineRates: VAT_RATES,
+      defaultBasis: 'accrual',
       account: 'VAT',
       report: 'uk-vat',
       frequencies: [
@@ -477,6 +484,7 @@ export const COUNTRIES: Record<Country, CountryProfile> = {
       codes: ['TAX', 'NON', 'NTR'],
       // Sales tax paid on purchases isn't claimed back: it's part of the cost.
       defaultCode: { sales: 'TAX', purchases: 'NTR' },
+      defaultBasis: 'cash',
       account: 'Sales tax payable',
       report: 'us-sales-tax',
       frequencies: [

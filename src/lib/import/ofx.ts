@@ -2,6 +2,7 @@
 // Quicken (.qfx) variants, which are OFX with an extra header. Both the old
 // SGML form (no closing tags) and OFX 2 XML are read the same way.
 import type { ImportBatch, ImportEntry } from '../../shared/import';
+import { currencyDigits, isCurrency } from '../../shared/currency';
 import { occurrenceRefs, parseAmount, parseDate } from './parse';
 
 export function looksLikeOfx(text: string) {
@@ -22,7 +23,7 @@ function blocks(text: string, name: string) {
   return out;
 }
 
-export function parseOfx(text: string): ImportBatch {
+export function parseOfx(text: string, fallbackDigits = 2): ImportBatch {
   const accounts: ImportBatch['accounts'] = [];
   const entries: ImportEntry[] = [];
   let unreadable = 0;
@@ -33,13 +34,15 @@ export function parseOfx(text: string): ImportBatch {
   ];
 
   for (const { b, kind } of statements) {
+    const cur = tag(b, 'CURDEF').toUpperCase();
+    const digits = isCurrency(cur) ? currencyDigits(cur) : fallbackDigits;
     const acctId = tag(b, 'ACCTID') || 'account';
     const key = `${kind}:${acctId}`;
     const last4 = acctId.replace(/\D/g, '').slice(-4);
     const ref = occurrenceRefs();
     let sum = 0;
     for (const t of blocks(b, 'STMTTRN')) {
-      const amount = parseAmount(tag(t, 'TRNAMT'));
+      const amount = parseAmount(tag(t, 'TRNAMT'), digits);
       const date = parseDate(tag(t, 'DTPOSTED') || tag(t, 'DTUSER'));
       if (amount === null || !date || amount === 0) {
         unreadable++;
@@ -59,7 +62,7 @@ export function parseOfx(text: string): ImportBatch {
       });
     }
     // The ledger balance is at the end of the statement; work back to the start.
-    const closing = parseAmount(tag(b, 'BALAMT'));
+    const closing = parseAmount(tag(b, 'BALAMT'), digits);
     accounts.push({
       key,
       name: `${kind === 'credit_card' ? 'Card' : 'Bank account'}${last4 ? ` ··${last4}` : ''}`,

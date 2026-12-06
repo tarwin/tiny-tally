@@ -92,17 +92,17 @@ export function guessBankMapping(rows: string[][], dateOrder: DateOrder): BankMa
 }
 
 /** Turns mapped CSV rows into entries for one account (`accountKey`). */
-export function csvToBatch(rows: string[][], m: BankMapping, accountKey: string, accountName: string): ImportBatch {
+export function csvToBatch(rows: string[][], m: BankMapping, accountKey: string, accountName: string, digits = 2): ImportBatch {
   const entries: ImportEntry[] = [];
   const ref = occurrenceRefs();
   let unreadable = 0;
   for (const r of rows.slice(m.hasHeader ? 1 : 0)) {
     const date = parseDate(r[m.date] ?? '', m.dateOrder);
     let amount: number | null = null;
-    if (m.amount !== null) amount = parseAmount(r[m.amount] ?? '');
+    if (m.amount !== null) amount = parseAmount(r[m.amount] ?? '', digits);
     else {
-      const out = m.debit !== null ? parseAmount(r[m.debit] ?? '') : null;
-      const inn = m.credit !== null ? parseAmount(r[m.credit] ?? '') : null;
+      const out = m.debit !== null ? parseAmount(r[m.debit] ?? '', digits) : null;
+      const inn = m.credit !== null ? parseAmount(r[m.credit] ?? '', digits) : null;
       if (out !== null || inn !== null) amount = (inn ?? 0) - Math.abs(out ?? 0);
     }
     if (amount !== null && m.flip) amount = -amount;

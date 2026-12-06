@@ -1,8 +1,15 @@
 import { toast } from '@octans/ui';
 import { api, errorMessage, type Entry, type EntryQuery } from './api';
-import { csvMoney, toCsv, type Cell } from '../shared/csv';
+import { session } from './session';
+import { csvMoney as formatCsvMoney, toCsv, type Cell } from '../shared/csv';
+import { currencyDigits } from '../shared/currency';
 
-export { csvMoney, toCsv };
+export { toCsv };
+
+/** Formats minor units for CSV using the open books' currency minor digits. */
+export function csvMoney(minor: number, currency = session.books?.currency ?? 'USD') {
+  return formatCsvMoney(minor, currencyDigits(currency));
+}
 
 export async function saveCsv(suggestedName: string, rows: Cell[][]) {
   const path = await tiny.dialog.saveFile({ types: ['csv'], name: suggestedName });

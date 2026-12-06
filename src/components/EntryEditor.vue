@@ -83,13 +83,16 @@ function usable<T extends { id: number; archived: boolean }>(rows: T[], keep: (n
   return rows.filter((r) => !r.archived || keep.includes(r.id));
 }
 
-const accountOptions = computed(() =>
-  usable(accounts.value, [editing.value?.accountId ?? null, editing.value?.toAccountId ?? null]).map((a) => ({
-    label: a.name,
-    value: a.id,
-    description: formatMoney(a.balance, currency.value),
-  })),
-);
+const accountOptions = computed(() => {
+  const keep = [editing.value?.accountId ?? null, editing.value?.toAccountId ?? null];
+  return usable(accounts.value, keep)
+    .filter((a) => !a.holds || keep.includes(a.id))
+    .map((a) => ({
+      label: a.name,
+      value: a.id,
+      description: formatMoney(a.balance, currency.value),
+    }));
+});
 
 const toAccountOptions = computed(() => accountOptions.value.filter((o) => o.value !== form.value.accountId));
 

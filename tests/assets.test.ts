@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { makeBooks } from './support/books.ts';
 import { all, getBooks, one } from '../backend/db.ts';
 import { saveEntry } from '../backend/entries.ts';
-import { assetRegister, postDepreciation, saveAsset, sellAsset } from '../backend/assets.ts';
+import { assetRegister, deleteAsset, postDepreciation, saveAsset, sellAsset } from '../backend/assets.ts';
 import { incomeReturnReport, profitAndLoss, scheduleCReport } from '../backend/reports.ts';
 import { depreciationYear, type AssetIn } from '../src/shared/depreciation.ts';
 
@@ -108,6 +108,19 @@ test('US: a gain on equipment sold stays off Schedule C', async () => {
     c = scheduleCReport({ from: '2026-01-01', to: '2026-12-31', basis: 'cash' });
     assert.equal(c.unmapped.length, 0);
     assert.equal(c.lines.find((l: any) => l.key === 'other-income'), undefined);
+  });
+  b.close();
+});
+
+test('asset changes are recorded in the change log', async () => {
+  const b = await makeBooks({ country: 'AU', fiscalYearStart: '07-01', taxEnabled: false });
+  b.run(() => {
+    const id = saveAsset({ name: 'Monitor', bought: '2026-08-01', cost: 120_000, method: 'dv', lifeYears: 4 });
+    sellAsset({ id, date: '2026-09-01', amount: 80_000, accountId: bank() });
+    deleteAsset(id);
+    // deleteAsset removes the sale entry first, whose FK clears sale_entry_id (an update) before deleting the asset.
+    const actions = all<{ action: string }>(getBooks().db, "SELECT action FROM change_log WHERE table_name = 'assets' ORDER BY id").map((r) => r.action);
+    assert.deepEqual(actions, ['insert', 'update', 'update', 'delete']);
   });
   b.close();
 });

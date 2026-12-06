@@ -5,6 +5,7 @@ import { getBooks, one, run } from '../backend/db.ts';
 import { saveContact, saveEntry } from '../backend/entries.ts';
 import { recordPayment, saveInvoice } from '../backend/invoices.ts';
 import { saveJournal } from '../backend/journals.ts';
+import { balanceSheet } from '../backend/ledger.ts';
 import { cashFlow } from '../backend/reports.ts';
 
 const cat = (name: string) => one<{ id: number }>(getBooks().db, 'SELECT id FROM categories WHERE name = ?', name)!.id;
@@ -61,4 +62,50 @@ test('cash flow: every kind of movement, and opening plus movements comes to clo
     assert.equal(r.opening + r.net + r.started, r.closing);
   });
   b.close();
+});
+
+test('tax holding accounts stay out of cash flow and sit in tax groups on the balance sheet', async () => {
+  // NZ client withholding: $1,000 + $150 GST invoice, $950 arrives at bank, $200 held by client.
+  const nz = await makeBooks({ country: 'NZ', fiscalYearStart: '04-01', taxEnabled: true, taxRatePpm: 150_000 });
+  nz.run(() => {
+    const bank = one<{ id: number }>(getBooks().db, 'SELECT id FROM accounts LIMIT 1')!.id;
+    const client = saveContact({ kind: 'customer', name: 'Studio', whtRatePpm: 200_000 });
+    const inv = saveInvoice({
+      contactId: client, issueDate: '2026-05-01', dueDate: '2026-05-31', pricesIncludeTax: false, status: 'sent',
+      lines: [{ description: 'Work', qtyMilli: 1000, unitPrice: 100_000, categoryId: cat('Sales'), taxCode: 'GST' }],
+    } as any);
+    recordPayment({ invoiceId: inv, date: '2026-05-15', amount: 95_000, withheld: 20_000, accountId: bank });
+    const cf = cashFlow({ from: '2026-05-01', to: '2026-05-31' });
+    assert.equal(cf.operating.total, 95_000);
+    assert.equal(cf.closing, 95_000);
+    assert.equal(cf.opening + cf.net + cf.started, cf.closing);
+
+    const bs = balanceSheet({ asOf: '2026-05-31', yearStart: '2026-04-01' });
+    assert.equal(bs.assets.find((g) => g.group === 'Bank and cash')!.total, 95_000);
+    assert.equal(bs.assets.find((g) => g.group === 'Tax paid in advance')!.total, 20_000);
+    assert.equal(bs.totals.assets, bs.totals.liabilities + bs.totals.equity);
+  });
+  nz.close();
+
+  // AU no-ABN withholding: $1,000 bill, $530 paid from bank, $470 owed to ATO.
+  const au = await makeBooks({ country: 'AU', fiscalYearStart: '07-01', taxEnabled: true, taxRatePpm: 100_000 });
+  au.run(() => {
+    const bank = one<{ id: number }>(getBooks().db, 'SELECT id FROM accounts LIMIT 1')!.id;
+    const vendor = saveContact({ kind: 'vendor', name: 'No ABN Co', is1099: true });
+    const bill = saveInvoice({
+      docType: 'bill', contactId: vendor, issueDate: '2026-08-01', dueDate: '2026-08-31', pricesIncludeTax: false, status: 'sent',
+      lines: [{ description: 'Labour', qtyMilli: 1000, unitPrice: 100_000, categoryId: cat('Contractors'), taxCode: 'FRE' }],
+    } as any);
+    recordPayment({ invoiceId: bill, date: '2026-08-10', amount: 53_000, withheld: 47_000, accountId: bank });
+    const cf = cashFlow({ from: '2026-08-01', to: '2026-08-31' });
+    assert.equal(cf.operating.total, -53_000);
+    assert.equal(cf.closing, -53_000);
+    assert.equal(cf.opening + cf.net + cf.started, cf.closing);
+
+    const bs = balanceSheet({ asOf: '2026-08-31', yearStart: '2026-07-01' });
+    assert.equal(bs.assets.find((g) => g.group === 'Bank and cash')!.total, -53_000);
+    assert.equal(bs.liabilities.find((g) => g.group === 'Tax')!.total, 47_000);
+    assert.equal(bs.totals.assets, bs.totals.liabilities + bs.totals.equity);
+  });
+  au.close();
 });

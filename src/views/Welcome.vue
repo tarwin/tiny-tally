@@ -18,7 +18,7 @@ import {
   toast,
 } from '@octans/ui';
 import { api, errorMessage } from '../lib/api';
-import { parseRate } from '../lib/money';
+import { parseRate, ratePercent } from '../lib/money';
 import { openBooksAt, pickAndOpenBooks, refreshSession } from '../lib/books';
 import { today } from '../lib/dates';
 import { joinYearStart, splitYearStart, YEAR_START_DAYS } from '../lib/periods';
@@ -82,6 +82,11 @@ watch(country, (c) => {
   if (c) fiscalYearStart.value = COUNTRIES[c].fiscalYearStart;
   // Most US sole traders sell services and don't collect sales tax.
   if (c) taxEnabled.value = COUNTRIES[c].tax?.report !== 'us-sales-tax';
+  // Pre-fill India's standard 18% GST rate; US has no national default.
+  taxRate.value = c && COUNTRIES[c].tax?.rateEditable && COUNTRIES[c].tax!.defaultRatePpm
+    ? ratePercent(COUNTRIES[c].tax!.defaultRatePpm)
+    : '';
+  rateError.value = null;
   countryError.value = null;
 });
 const fyMonth = computed({
@@ -134,7 +139,9 @@ async function create() {
   countryError.value = country.value ? null : 'Choose the country your business is in.';
   const askRate = !!profile.value?.tax?.rateEditable && taxEnabled.value;
   const ppm = askRate ? parseRate(taxRate.value) : null;
-  rateError.value = askRate && !ppm ? 'Enter your sales tax rate, like 8.875.' : null;
+  rateError.value = askRate && ppm === null
+    ? (country.value === 'IN' ? 'Enter a GST rate between 0% and 50%, like 18.' : 'Enter your sales tax rate, like 8.875.')
+    : null;
   provinceError.value = country.value === 'CA' && taxEnabled.value && !homeState.value ? 'Choose your province or territory.' : null;
   if (nameError.value || !country.value || rateError.value || provinceError.value) return;
   if (storage.value === 'folder' && !folder.value) {
@@ -149,7 +156,7 @@ async function create() {
       country: country.value,
       fiscalYearStart: fiscalYearStart.value,
       taxEnabled: !!profile.value?.tax && taxEnabled.value,
-      ...(ppm ? { taxRatePpm: ppm } : {}),
+      ...(ppm !== null ? { taxRatePpm: ppm } : {}),
       taxId: taxId.value.trim(),
       ...(country.value === 'CA' && homeState.value ? { homeState: homeState.value } : {}),
       dir: storage.value === 'internal' ? null : folder.value,
@@ -172,7 +179,7 @@ async function tryDemo(demoCountry: Country) {
   try {
     await api.createDemo(null, today(), demoCountry);
     await refreshSession();
-    toast({ title: 'Demo books ready', content: 'Explore freely. They live in their own file and is separate from your real books.' });
+    toast({ title: 'Demo books ready', content: 'Explore freely. They live in their own file and are separate from your real books.' });
   } catch (e) {
     toast({ title: "Couldn't create the demo", content: errorMessage(e), tone: 'error' });
   } finally {

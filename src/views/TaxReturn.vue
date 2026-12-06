@@ -33,7 +33,7 @@ import { booksTaxPeriods } from '../lib/periods';
 import { printElement } from '../lib/print';
 import BasForm from '../components/BasForm.vue';
 import { booksProfile, session } from '../lib/session';
-import { taxCodeLabel, type TaxCode } from '../shared/tax';
+import { INDIRECT_TAX_KEY, taxCodeLabel, type TaxCode } from '../shared/tax';
 import { basDue, nzGstDue } from '../shared/dueDates';
 import { incomeYearOf } from '../shared/incomeYear';
 import {
@@ -319,7 +319,7 @@ const refund = computed(() => net.value < 0);
 async function openPay() {
   payError.value = null;
   const accounts = await api.listAccounts();
-  payAccounts.value = accounts.filter((a) => !a.archived).map((a) => ({ label: a.name, value: a.id }));
+  payAccounts.value = accounts.filter((a) => !a.archived && !a.holds).map((a) => ({ label: a.name, value: a.id }));
   const due = dueDate.value ?? addDays(period.value!.to, 28);
   pay.value = {
     amount: toInput(Math.abs(net.value), books.value.currency),
@@ -338,7 +338,8 @@ async function savePay() {
   const cats = await api.listCategories();
   const kind = refund.value ? 'income' : 'expense';
   const cat =
-    cats.find((c) => c.kind === kind && c.class === 'tax' && /gst|bas/i.test(c.name) && !c.archived) ??
+    cats.find((c) => c.kind === kind && c.class === 'tax' && c.reportLine === INDIRECT_TAX_KEY && !c.archived) ??
+    cats.find((c) => c.kind === kind && c.class === 'tax' && /gst|bas|vat|sales tax/i.test(c.name) && !c.archived) ??
     cats.find((c) => c.kind === kind && c.class === 'tax' && !c.archived);
   if (!cat) {
     payError.value = `Add a ${kind} category with the type “Tax payment or refund” first (Categories).`;
@@ -596,7 +597,7 @@ const historyHeads = computed(() => form.value.headline({}).map((h) => h.label))
         :columns="detailColumns"
         :rows="detailRows"
         :loading="loading"
-        empty-text="No GST transactions in this period."
+        :empty-text="`No ${taxName} transactions in this period.`"
         @click-row="openRow"
       >
         <template #col:date="{ row }">{{ formatDay(row.date) }}</template>

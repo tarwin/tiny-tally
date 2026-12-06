@@ -49,6 +49,7 @@ import {
   type ContactMapping,
 } from '../lib/import/csvImport';
 import { booksDateOrder, detectDateOrder, parseCsv, type DateOrder } from '../lib/import/parse';
+import { currencyDigits } from '../shared/currency';
 import { looksLikeQboReport, parseQboReport } from '../lib/import/qboReport';
 import { readXlsx, readXlsxBundle } from '../lib/import/xlsx';
 import { CLEAN_LABELS, cleanLists, hashRef, type ImportCategory } from '../shared/import';
@@ -209,9 +210,10 @@ const parsed = computed(() => {
 });
 const batch = computed<ImportBatch>(() => {
   if (parsed.value) return parsed.value;
-  if (format.value === 'ofx') return parseOfx(text.value);
+  const digits = currencyDigits(session.books?.currency ?? 'USD');
+  if (format.value === 'ofx') return parseOfx(text.value, digits);
   if (csvMode.value !== 'bank' && contactMap.value) return csvToContacts(csvRows.value, contactMap.value, csvMode.value);
-  return csvToBatch(csvRows.value, bankMap.value!, csvAccountKey, fileName.value.replace(/\.[^.]+$/, ''));
+  return csvToBatch(csvRows.value, bankMap.value!, csvAccountKey, fileName.value.replace(/\.[^.]+$/, ''), digits);
 });
 /** QuickBooks account type per category key ('' when unknown). */
 const qbTypes = computed<Record<string, string>>(() => parsed.value?.categoryTypes ?? {});

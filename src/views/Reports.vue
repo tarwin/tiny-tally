@@ -200,14 +200,15 @@ const reports = computed(() => [
 
 onMounted(async () => {
   if (!form.value) return;
-  const { figures } = await api.taxReturnReport({ from: period.value.from, to: period.value.to, basis: books.value.taxBasis });
+  const basis = tax.value?.accrualOnly ? 'accrual' : books.value.taxBasis;
+  const { figures } = await api.taxReturnReport({ from: period.value.from, to: period.value.to, basis });
   gst.value = form.value.headline(figures);
 });
 </script>
 
 <template>
   <Page title="Reports" size="fullWidth">
-    <Card v-if="gst" :title="`GST so far: ${period.label}`" class="Gst">
+    <Card v-if="gst" :title="`${tax?.name ?? 'GST'} so far: ${period.label}`" class="Gst">
       <CardSection>
         <div class="Gst__row">
           <div v-for="g in gst" :key="g.label"><div class="subdued">{{ g.label }}</div><div class="Gst__v money">{{ money(g.value) }}</div></div>
