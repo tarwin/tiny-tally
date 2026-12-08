@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Badge, Page, Select, TextField } from '@octans/ui';
 import BalanceChart from '../components/BalanceChart.vue';
 import EntryTable from '../components/EntryTable.vue';
 import { api, type Account } from '../lib/api';
-import { formatDay, today } from '../lib/dates';
+import { addDays, formatDay, today } from '../lib/dates';
 import { newEntry } from '../lib/entryEditor';
 import { useEntryFeed } from '../lib/entryFeed';
 import { useBooksVersion } from '../lib/live';
+import { appSettings, updateAppSettings } from '../lib/appSettings';
 import { allEntries, entryCsvRows, saveCsv } from '../lib/csv';
 import { formatMoney } from '../lib/money';
 import { PERIOD_OPTIONS, periodRange, type PeriodKey } from '../lib/periods';
@@ -37,11 +38,30 @@ const balanceText = computed(() => {
   return formatMoney(a.balance, currency.value);
 });
 
-const { list, loading, loadingMore, hasMore, reload, loadMore } = useEntryFeed(() => ({
+const feedQuery = () => ({
   accountId: id.value,
   ...periodRange(period.value, session.books!.fiscalYearStart),
   q: search.value || undefined,
-}));
+});
+const { list, loading, loadingMore, hasMore, reload, loadMore, loadThrough } = useEntryFeed(feedQuery);
+
+const table = ref<InstanceType<typeof EntryTable> | null>(null);
+
+/**
+ * A click on the chart: scroll the table to the last transaction on or
+ * before that day. Rows run newest first, so its place is the number of
+ * rows dated after it; load that far, then scroll.
+ */
+async function jumpTo(date: string) {
+  const q = feedQuery();
+  const after = addDays(date, 1);
+  const { total: newer } = await api.listEntries({ ...q, from: q.from && q.from > after ? q.from : after, limit: 1 });
+  if (!list.value.total) return;
+  const index = Math.min(newer, list.value.total - 1);
+  if (!(await loadThrough(index + 1))) return;
+  await nextTick();
+  table.value?.scrollToRow(index);
+}
 
 /** The account (for its name and balance) and its rows; `keep` as in useEntryFeed. */
 async function load(keep = false) {
@@ -84,6 +104,9 @@ async function exportCsv() {
       { label: isCard ? 'Pay off card' : 'New transfer', icon: 'mdi:swap-horizontal', onAction: () => (isCard ? newEntry('transfer', null, id) : newEntry('transfer', id)) },
       { label: 'Reconcile', icon: 'mdi:checkbox-marked-circle-outline', onAction: () => router.push(`/accounts/${id}/reconcile`) },
       { label: 'Export CSV', icon: 'mdi:file-delimited-outline', onAction: exportCsv },
+      appSettings.accountChart
+        ? { label: 'Hide chart', icon: 'mdi:chart-line-variant', onAction: () => updateAppSettings({ accountChart: false }) }
+        : { label: 'Show chart', icon: 'mdi:chart-line-variant', onAction: () => updateAppSettings({ accountChart: true }) },
     ]"
   >
     <div v-if="account?.archived" class="Archived"><Badge status="warning">Archived</Badge></div>
@@ -91,8 +114,9 @@ async function exportCsv() {
       <Select v-model="period" :options="PERIOD_OPTIONS" label="Period" />
       <TextField v-model="search" label="Search" placeholder="Description, contact or category" />
     </div>
-    <BalanceChart :points="history" :currency="currency" :owed="isCard" />
+    <BalanceChart v-if="appSettings.accountChart" :points="history" :currency="currency" :owed="isCard" pickable @pick="jumpTo" />
     <EntryTable
+      ref="table"
       :rows="list.rows"
       :loading="loading"
       :account-id="id"

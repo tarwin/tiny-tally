@@ -13,7 +13,10 @@ const props = defineProps<{
   owed?: boolean;
   /** What the line is, in the tooltip; defaults to Balance, or Owed for a card. */
   label?: string;
+  /** Clicking picks the day under the pointer (emits `pick`), and the tooltip says so. */
+  pickable?: boolean;
 }>();
+const emit = defineEmits<{ pick: [date: string] }>();
 
 const W = 1000;
 const H = 200;
@@ -95,6 +98,10 @@ const tip = computed(() => {
   return { date, value: p.value, left: `${leftPct}%`, top: pctY(p.value), flip: leftPct > 60 };
 });
 
+function onClick() {
+  if (props.pickable && tip.value) emit('pick', tip.value.date);
+}
+
 const label = computed(() => props.label ?? (props.owed ? 'Owed' : 'Balance'));
 const summary = computed(() => {
   const s = series.value;
@@ -109,7 +116,7 @@ const summary = computed(() => {
       <div class="Chart__y subdued" aria-hidden="true">
         <span v-for="t in scale.ticks" :key="t" :style="{ top: pctY(t) }">{{ compact(t) }}</span>
       </div>
-      <div ref="plot" class="Chart__plot" @pointermove="onMove" @pointerleave="hover = null">
+      <div ref="plot" class="Chart__plot" :class="{ 'Chart__plot--pickable': pickable }" @click="onClick" @pointermove="onMove" @pointerleave="hover = null">
         <svg :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" aria-hidden="true">
           <line
             v-for="t in scale.ticks"
@@ -130,6 +137,7 @@ const summary = computed(() => {
           <div class="Tip" :class="{ 'Tip--left': tip.flip }" :style="{ left: tip.left }">
             <strong>{{ formatDay(tip.date) }}</strong>
             <div>{{ label }} <span class="money">{{ money(tip.value) }}</span></div>
+            <span v-if="pickable" class="subdued Tip__hint">Click to show transactions</span>
           </div>
         </template>
       </div>
@@ -245,6 +253,14 @@ svg {
 
 .Tip div {
   display: flex;
+}
+
+.Chart__plot--pickable {
+  cursor: pointer;
+}
+
+.Tip__hint {
+  font-size: 11px;
 }
 
 .Tip .money {

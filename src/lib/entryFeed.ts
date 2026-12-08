@@ -43,5 +43,22 @@ export function useEntryFeed(query: () => EntryQuery) {
     }
   }
 
-  return { list, loading, loadingMore, hasMore, reload, loadMore };
+  /** At least the first `count` rows (or all there are), for jumping further down than has loaded. */
+  async function loadThrough(count: number) {
+    while (loadingMore.value) await new Promise((r) => setTimeout(r, 30));
+    const mine = seq;
+    loadingMore.value = true;
+    try {
+      while (mine === seq && list.value.rows.length < Math.min(count, list.value.total)) {
+        const result = await api.listEntries({ ...query(), limit: MOST, offset: list.value.rows.length });
+        if (mine !== seq || !result.rows.length) break;
+        list.value = { ...result, rows: [...list.value.rows, ...result.rows] };
+      }
+    } finally {
+      loadingMore.value = false;
+    }
+    return mine === seq;
+  }
+
+  return { list, loading, loadingMore, hasMore, reload, loadMore, loadThrough };
 }

@@ -542,6 +542,18 @@ onMounted(async () => {
   offs.push(tiny.api.on('window-open-files', ({ paths }: { paths: string[] }) => openFiles(paths)));
   offs.push(tiny.api.on('window-drop', ({ paths }: { paths: string[] }) => onDropped(paths)));
   offs.push(tiny.api.on('update-available', (info: TinyUpdateInfo) => updateFound(info)));
+  // A double-click on the top bar zooms the window (tinyjs does that for
+  // data-tiny-drag), but the browser still runs its own double/triple click
+  // first: select a word or line, which from an unselectable bar lands on the
+  // page's text. Same filter as tinyjs's, so the search box still selects.
+  const noSelectOnZoom = (e: MouseEvent) => {
+    if (e.button !== 0 || e.detail < 2 || !(e.target instanceof Element)) return;
+    if (!e.target.closest('[data-tiny-drag]')) return;
+    if (e.target.closest('button, a, input, textarea, select, [contenteditable], [data-tiny-nodrag]')) return;
+    e.preventDefault();
+  };
+  window.addEventListener('mousedown', noSelectOnZoom);
+  offs.push(() => window.removeEventListener('mousedown', noSelectOnZoom));
   let dragOverAt = 0;
   const onDragOver = () => (dragOverAt = Date.now());
   window.addEventListener('dragover', onDragOver);

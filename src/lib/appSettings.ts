@@ -16,9 +16,11 @@ export interface AppSettings {
   reopenLast: boolean;
   /** Keyboard shortcuts changed from the defaults, by menu item id ('' for none). */
   shortcuts: Record<string, string>;
+  /** The balance chart above a money account's transactions. */
+  accountChart: boolean;
 }
 
-const DEFAULTS: AppSettings = { density: 'regular', zoom: 1, reopenLast: true, shortcuts: {} };
+const DEFAULTS: AppSettings = { density: 'regular', zoom: 1, reopenLast: true, shortcuts: {}, accountChart: true };
 
 export const DENSITY_OPTIONS: { label: string; value: Density; icon: string; help: string }[] = [
   { label: 'Compact', value: 'compact', icon: 'mdi:view-headline', help: 'More rows on screen, tighter margins.' },
@@ -68,6 +70,7 @@ export async function restoreAppSettings() {
     if (DENSITY_OPTIONS.some((o) => o.value === saved.density)) appSettings.density = saved.density!;
     if (ZOOM_OPTIONS.some((o) => o.value === saved.zoom)) appSettings.zoom = saved.zoom!;
     if (typeof saved.reopenLast === 'boolean') appSettings.reopenLast = saved.reopenLast;
+    if (typeof saved.accountChart === 'boolean') appSettings.accountChart = saved.accountChart;
     const known = new Set(SHORTCUT_COMMANDS.map((c) => c.id));
     appSettings.shortcuts = Object.fromEntries(
       Object.entries(saved.shortcuts && typeof saved.shortcuts === 'object' ? saved.shortcuts : {})

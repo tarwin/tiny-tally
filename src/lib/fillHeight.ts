@@ -13,6 +13,18 @@ function scrollParent(el: HTMLElement) {
 }
 
 /**
+ * Room taken by whatever follows the table in its container (a footnote, a
+ * total), so the table leaves space for it instead of pushing it off the
+ * bottom and giving the page a second scrollbar.
+ */
+function spaceAfter(el: HTMLElement, elBottom: number) {
+  const last = el.parentElement?.lastElementChild as HTMLElement | null;
+  if (!last || last === el) return 0;
+  const marginBottom = parseFloat(getComputedStyle(last).marginBottom) || 0;
+  return Math.max(0, last.getBoundingClientRect().bottom + marginBottom - elBottom);
+}
+
+/**
  * `fill` is an element wrapping the table (its template ref); pass the
  * returned `maxHeight` on to the table. `below` is the space to leave under it (the page's bottom padding, a
  * card's); `min` keeps a usable table in a short window, where the page
@@ -29,8 +41,9 @@ export function useFillHeight(fill: Ref<HTMLElement | null>, { below = 24, min =
     scroller ??= scrollParent(el);
     const bottom = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight;
     // Where the top would be with the page scrolled to the top.
-    const top = el.getBoundingClientRect().top + (scroller?.scrollTop ?? 0);
-    maxHeight.value = Math.max(min, Math.floor(bottom - top - below));
+    const rect = el.getBoundingClientRect();
+    const top = rect.top + (scroller?.scrollTop ?? 0);
+    maxHeight.value = Math.max(min, Math.floor(bottom - top - below - spaceAfter(el, rect.bottom)));
   }
 
   onMounted(() => {

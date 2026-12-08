@@ -24,6 +24,22 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ 'load-more': [] }>();
 const box = ref<HTMLElement | null>(null);
+const table = ref<{ scrollToIndex: (index: number) => void } | null>(null);
+
+/** Brings row `index` (already loaded) to the top of the table and flashes it. */
+function scrollToRow(index: number) {
+  table.value?.scrollToIndex(index);
+  // A virtual table draws the rows it scrolled to on its next frames.
+  setTimeout(() => {
+    const tr = box.value?.querySelector<HTMLElement>(`tr[data-row-index="${index}"]`);
+    if (!tr) return;
+    tr.classList.remove('is-jumped');
+    void tr.offsetWidth; // restart the animation on a second jump to the same row
+    tr.classList.add('is-jumped');
+    setTimeout(() => tr.classList.remove('is-jumped'), 1800);
+  }, 80);
+}
+defineExpose({ scrollToRow });
 const maxHeight = useFillHeight(box);
 
 const currency = computed(() => session.books!.currency);
@@ -84,6 +100,7 @@ function amountClass(e: Entry) {
 <template>
   <div ref="box">
     <DataTable
+      ref="table"
       :columns="columns"
       :rows="rows"
       :loading="loading"
@@ -126,6 +143,18 @@ function amountClass(e: Entry) {
 </template>
 
 <style scoped>
+/* The row a chart click jumped to. */
+:deep(tr.is-jumped) td {
+  animation: jumped 1.8s ease-out;
+}
+
+@keyframes jumped {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--octans-primary) 18%, transparent);
+  }
+}
+
 .Desc {
   display: flex;
   max-width: 100%;
