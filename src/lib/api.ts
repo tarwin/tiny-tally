@@ -1406,6 +1406,12 @@ export const api = {
   archiveCategory: (id: number, archived: boolean) => call<true>('categories.archive', { id, archived }),
 
   listEntries: (q: EntryQuery = {}) => call<EntryList>('entries.list', q),
+  /** End-of-day balances for an account's chart; cents. */
+  balanceHistory: (q: { accountId: number; from?: string; to?: string; today: string }) =>
+    call<{ date: string; balance: number }[]>('accounts.balanceHistory', q),
+  /** End-of-day cash less card debt across the accounts in use, for the dashboard; cents. */
+  cashHistory: (q: { from?: string; to?: string; today: string }) =>
+    call<{ date: string; balance: number }[]>('accounts.cashHistory', q),
   saveEntry: (p: EntryInput) => call<number>('entries.save', p),
   deleteEntry: (id: number) => call<true>('entries.delete', { id }),
   listSplits: (entryId: number) => call<SplitLine[]>('entrySplits.list', { entryId }),

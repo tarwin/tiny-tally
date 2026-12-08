@@ -12,6 +12,10 @@ An account you've closed can be archived; it drops out of lists but its history 
 
 Click an account to see its register: every transaction in and out, with the running balance. It has its own New expense, New income and New transfer (*Pay off card* for a credit card), and **Export CSV**.
 
+Above the list, a chart shows the balance over the **Period** you've chosen, stepping on each day money moved. Hover over it for the balance on any day. For a credit card it shows the amount owed, so higher means more debt.
+
+The dashboard's **Last 12 months** card has the same kind of chart for all your accounts together: cash less what's owed on cards. Moving money between your own accounts, like paying off a card, doesn't change it.
+
 ![An account's register with its running balance](/shots/register.webp)
 
 ## Reconciling {#reconcile}

@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Banner, Button, Card, CardSection, Icon, Page } from '@octans/ui';
 import EntryTable from '../components/EntryTable.vue';
+import BalanceChart from '../components/BalanceChart.vue';
 import MonthlyChart from '../components/MonthlyChart.vue';
 import { api, type Account, type Deadline, type Entry, type GstThreshold, type InvoiceList, type Summary } from '../lib/api';
 import { daysUntil, formatDay, today } from '../lib/dates';
@@ -24,7 +25,8 @@ const emptySummary = (): InvoiceList['summary'] => ({ outstanding: 0, overdue: 0
 const invoices = ref(emptySummary());
 const bills = ref(emptySummary());
 const months = ref<{ month: string; income: number; expense: number }[]>([]);
-const hasHistory = computed(() => months.value.some((m) => m.income || m.expense));
+const cashPoints = ref<{ date: string; balance: number }[]>([]);
+const hasHistory = computed(() => months.value.some((m) => m.income || m.expense) || cashPoints.value.length > 1);
 
 /** The first of the month eleven months back, to the end of this one. */
 function lastTwelveMonths() {
@@ -73,15 +75,17 @@ const showSteps = computed(() => loaded.value && steps.value.some((s) => !s.done
 
 async function load() {
   const { from, to } = periodRange('thisMonth');
-  const [a, m, r, inv, bill, year] = await Promise.all([
+  const [a, m, r, inv, bill, year, cashLine] = await Promise.all([
     api.listAccounts(),
     api.summary(from!, to!),
     api.listEntries({ limit: 8 }),
     api.listInvoices({ status: 'unpaid' }),
     api.listInvoices({ docType: 'bill', status: 'unpaid' }),
     api.monthly(lastTwelveMonths()),
+    api.cashHistory({ ...lastTwelveMonths(), today: today() }).catch(() => []),
   ]);
   months.value = year;
+  cashPoints.value = cashLine;
   invoices.value = inv.summary;
   bills.value = bill.summary;
   accounts.value = a;
@@ -242,6 +246,10 @@ onMounted(load);
       <CardSection>
         <MonthlyChart :months="months" :currency="currency" />
       </CardSection>
+      <CardSection v-if="cashPoints.length > 1">
+        <div class="Trend__title subdued">Cash less card debt</div>
+        <BalanceChart :points="cashPoints" :currency="currency" label="Cash less card debt" />
+      </CardSection>
     </Card>
 
     <div class="Columns">
@@ -343,6 +351,11 @@ onMounted(load);
 .Steps,
 .Trend {
   margin-bottom: 16px;
+}
+
+.Trend__title {
+  font-size: 12px;
+  margin-bottom: 10px;
 }
 
 .Step {

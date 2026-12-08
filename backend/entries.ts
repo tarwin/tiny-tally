@@ -183,6 +183,77 @@ export function listEntries(q: EntryQuery) {
   return { rows: rows.map(withRefund), total: agg.total, inflow: agg.inflow, outflow: agg.outflow };
 }
 
+/**
+ * An account's balance at the end of each day it moved, for a chart. The first
+ * point is the balance carried into the range and the last is the balance at
+ * its end (or today, when the range runs on past it), so the line spans the
+ * whole range. With no range, it runs from the opening date (or the earliest
+ * entry, if one is older) to today or the latest entry.
+ */
+export function balanceHistory(q: { accountId: number; from?: string; to?: string; today: string }) {
+  if (!one(getBooks().db, 'SELECT 1 FROM accounts WHERE id = ?', q.accountId)) throw new Error('That account no longer exists.');
+  return balancesOver([q.accountId], q);
+}
+
+/**
+ * Cash less card debt across the money accounts in use (not archived, and not
+ * the ones that hold tax rather than money), the same set the dashboard adds
+ * up. Transfers between them, like paying off a card, cancel out.
+ */
+export function cashHistory(q: { from?: string; to?: string; today: string }) {
+  const ids = all<{ id: number }>(getBooks().db, 'SELECT id FROM accounts WHERE is_archived = 0 AND holds IS NULL').map((r) => r.id);
+  return balancesOver(ids, q);
+}
+
+/**
+ * The combined balance of some accounts, as end-of-day points (see
+ * balanceHistory). Each opening balance counts from the account's opening date,
+ * or its first entry if that's older, as the register counts it, so an account
+ * opened partway through only adds to the line from then on.
+ */
+function balancesOver(ids: number[], q: { from?: string; to?: string; today: string }) {
+  if (!ids.length) return [];
+  const { db } = getBooks();
+  const list = ids.map(Number).join(', ');
+  const changes = new Map<string, number>();
+  const add = (date: string, n: number) => changes.set(date, (changes.get(date) ?? 0) + n);
+
+  for (const a of all<{ opening_balance: number; opening_date: string; first: string | null }>(db,
+    `SELECT a.opening_balance, a.opening_date,
+       (SELECT MIN(e.date) FROM entries e WHERE e.account_id = a.id OR e.to_account_id = a.id) AS first
+     FROM accounts a WHERE a.id IN (${list})`)) {
+    add(a.first && a.first < a.opening_date ? a.first : a.opening_date, a.opening_balance);
+  }
+  // Money out of one of these accounts, and money into one: a transfer between two of them nets to nothing.
+  for (const d of all<{ date: string; change: number }>(db,
+    `SELECT e.date AS date,
+       SUM(CASE WHEN e.account_id IN (${list}) THEN (CASE WHEN e.kind = 'income' THEN e.amount ELSE -e.amount END) ELSE 0 END
+         + CASE WHEN e.to_account_id IN (${list}) THEN e.amount ELSE 0 END) AS change
+     FROM entries e WHERE e.account_id IN (${list}) OR e.to_account_id IN (${list})
+     GROUP BY e.date`)) {
+    add(d.date, d.change);
+  }
+
+  const dates = [...changes.keys()].sort();
+  const first = dates[0];
+  const from = q.from && q.from > first ? q.from : first;
+  const lastKnown = dates[dates.length - 1] > q.today ? dates[dates.length - 1] : q.today;
+  const to = q.to && q.to < lastKnown ? q.to : lastKnown;
+  if (to < from) return [];
+
+  let balance = 0;
+  for (const d of dates) if (d < from) balance += changes.get(d)!;
+  const points: { date: string; balance: number }[] = [{ date: from, balance }];
+  for (const d of dates) {
+    if (d < from || d > to || !changes.get(d)) continue;
+    balance += changes.get(d)!;
+    if (d === from) points[0].balance = balance;
+    else points.push({ date: d, balance });
+  }
+  if (points[points.length - 1].date < to) points.push({ date: to, balance });
+  return points;
+}
+
 function requireRow(table: string, id: unknown, what: string) {
   // Check before binding: tjs:sqlite doesn't treat an undefined param as NULL.
   if (typeof id !== 'number' || !Number.isInteger(id)) throw new Error(`Choose ${what}.`);

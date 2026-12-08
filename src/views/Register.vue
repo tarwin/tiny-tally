@@ -2,9 +2,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Badge, Page, Select, TextField } from '@octans/ui';
+import BalanceChart from '../components/BalanceChart.vue';
 import EntryTable from '../components/EntryTable.vue';
 import { api, type Account } from '../lib/api';
-import { formatDay } from '../lib/dates';
+import { formatDay, today } from '../lib/dates';
 import { newEntry } from '../lib/entryEditor';
 import { useEntryFeed } from '../lib/entryFeed';
 import { useBooksVersion } from '../lib/live';
@@ -20,6 +21,7 @@ const route = useRoute();
 const router = useRouter();
 
 const account = ref<Account | null>(null);
+const history = ref<{ date: string; balance: number }[]>([]);
 useTabTitle(() => account.value?.name);
 const period = ref<PeriodKey>('all');
 const search = ref('');
@@ -43,7 +45,13 @@ const { list, loading, loadingMore, hasMore, reload, loadMore } = useEntryFeed((
 
 /** The account (for its name and balance) and its rows; `keep` as in useEntryFeed. */
 async function load(keep = false) {
-  const [accounts] = await Promise.all([api.listAccounts(), reload(keep)]);
+  const range = periodRange(period.value, session.books!.fiscalYearStart);
+  const [accounts, points] = await Promise.all([
+    api.listAccounts(),
+    api.balanceHistory({ accountId: id.value, ...range, today: today() }).catch(() => []),
+    reload(keep),
+  ]);
+  history.value = points;
   account.value = accounts.find((a) => a.id === id.value) ?? null;
   if (!account.value) await router.replace('/accounts');
 }
@@ -83,6 +91,7 @@ async function exportCsv() {
       <Select v-model="period" :options="PERIOD_OPTIONS" label="Period" />
       <TextField v-model="search" label="Search" placeholder="Description, contact or category" />
     </div>
+    <BalanceChart :points="history" :currency="currency" :owed="isCard" />
     <EntryTable
       :rows="list.rows"
       :loading="loading"

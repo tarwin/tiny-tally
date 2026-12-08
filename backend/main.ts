@@ -22,6 +22,8 @@ import {
   deleteEntry,
   listSplits,
   listContacts,
+  balanceHistory,
+  cashHistory,
   listEntries,
   saveContact,
   saveEntry,
@@ -766,6 +768,8 @@ export const api: Record<string, TinyApiHandler> = {
 // Transactions and contacts live in entries.ts; these are thin wrappers.
 Object.assign(api, {
   'entries.list': async (q: EntryQuery) => listEntries(q ?? {}),
+  'accounts.balanceHistory': async (q: Parameters<typeof balanceHistory>[0]) => balanceHistory(q),
+  'accounts.cashHistory': async (q: Parameters<typeof cashHistory>[0]) => cashHistory(q),
   'entries.save': async (input: EntryInput) => saveEntry(input),
   'entries.delete': async ({ id }: { id: number }) => deleteEntry(id),
   'entrySplits.list': async ({ entryId }: { entryId: number }) => listSplits(entryId),
