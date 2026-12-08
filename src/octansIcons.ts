@@ -112,6 +112,9 @@ const collections = [
       "chart-line": {
         "body": "<path fill=\"currentColor\" d=\"m16 11.78l4.24-7.33l1.73 1l-5.23 9.05l-6.51-3.75L5.46 19H22v2H2V3h2v14.54L9.5 8z\"/>"
       },
+      "chart-line-variant": {
+        "body": "<path fill=\"currentColor\" d=\"m3.5 18.5l6-6l4 4L22 6.92L20.59 5.5l-7.09 8l-4-4L2 17z\"/>"
+      },
       "check": {
         "body": "<path fill=\"currentColor\" d=\"M21 7L9 19l-5.5-5.5l1.41-1.41L9 16.17L19.59 5.59z\"/>"
       },
