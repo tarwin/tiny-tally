@@ -76,6 +76,7 @@ export default defineConfig({
           { text: 'Keyboard shortcuts', link: '/shortcuts' },
           { text: 'For your accountant', link: '/accountants' },
           { text: 'Settings', link: '/settings' },
+          { text: 'What\'s new', link: '/changelog' },
         ],
       },
     ],

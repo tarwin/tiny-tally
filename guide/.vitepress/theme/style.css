@@ -86,3 +86,10 @@
   color: var(--vp-c-text-2);
 }
 .vp-doc .md-embed figcaption p { margin: 0; line-height: 20px; }
+
+/* What's new (scripts/changelog.mjs): the date under each version. */
+.vp-doc .ReleaseDate {
+  margin: 4px 0 16px;
+  color: var(--vp-c-text-2);
+  font-size: 14px;
+}

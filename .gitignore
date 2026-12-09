@@ -33,3 +33,5 @@ screenshots
 # VitePress (guide/)
 guide/.vitepress/dist
 guide/.vitepress/cache
+# scripts/changelog.mjs output
+guide/changelog.md

@@ -47,7 +47,10 @@
    or set `MICROSITE`) at `tiny-tally/docs/`, commits and pushes, so
    apps.tarwin.art/tiny-tally/docs/ matches this version. The app's
    Help → Tiny Tally Help opens it. The microsite must have no uncommitted
-   changes. Update the guide for anything new before releasing: preview
+   changes. It also writes the guide's What's new page from the notes on every
+   GitHub release (`scripts/changelog.mjs`), so run it after publishing the
+   release; to change that page, edit the release's notes and run it again.
+   Update the guide for anything new before releasing: preview
    with `pnpm docs:dev`. New screenshots: `sh scripts/screenshots.sh`, then
    `sh scripts/web-shots.sh` (guide and microsite images), and commit both
    repos.

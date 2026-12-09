@@ -19,6 +19,7 @@ if [ -n "$(git -C "$SITE" status --porcelain)" ]; then
 fi
 git -C "$SITE" pull --ff-only --quiet
 
+node scripts/changelog.mjs
 pnpm exec vitepress build guide
 mkdir -p "$SITE/tiny-tally/docs"
 rsync -a --delete guide/.vitepress/dist/ "$SITE/tiny-tally/docs/"
