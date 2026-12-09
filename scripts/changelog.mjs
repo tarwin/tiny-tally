@@ -23,22 +23,27 @@ const releases = JSON.parse(
   .sort((a, b) => b.published_at.localeCompare(a.published_at));
 if (!releases.length) throw new Error('GitHub returned no releases');
 
+// The notes become VitePress source, where HTML, <!--@include--> and <<<
+// file imports, ::: containers and {attributes} all do something. Notes need
+// none of them, so stop rather than publish one.
+const UNSAFE = /<[^\s\d=]|:::|\{/;
+
 const day = new Intl.DateTimeFormat('en-AU', { dateStyle: 'long', timeZone: 'UTC' });
 
 const sections = releases.map((r) => {
   const version = r.tag_name.replace(/^v/, '');
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Unexpected release tag: ${r.tag_name}`);
   const notes = (INSTEAD[version] ?? r.body ?? '')
     .replace(/\r\n/g, '\n')
     .replace(/^#{1,5}(?=\s)/gm, '###') // the version is the h2
     .trim();
-  // v-pre: the notes are text, so {{ }} in them isn't a Vue expression.
+  const unsafe = notes.split('\n').find((line) => UNSAFE.test(line));
+  if (unsafe) throw new Error(`${r.tag_name}'s notes have HTML, ::: or { in them; reword this line: ${unsafe}`);
   return `## ${version} {#v${version.replaceAll('.', '-')}}
 
 <p class="ReleaseDate">${day.format(new Date(r.published_at))}</p>
 
-::: v-pre
 ${notes}
-:::
 `;
 });
 
