@@ -12,6 +12,8 @@
 - **From**: which [trading name](./templates#trading-names) it comes from, and its **Template**.
 - **Notes**.
 
+Each line has a **Description** and a **Category**. The description is what the customer sees, so it's the place for the date and details of the work. The category is for you: it groups the income on your reports and isn't shown on the invoice. Choose **New category…** in the list to add one, such as *General Consultancy*. **Add line** starts with the same category as the line above.
+
 **Add saved item…** adds one of your [products and services](./contacts#products-and-services); **Save as item** keeps a line for next time.
 
 ![Editing an invoice](/shots/invoice-editor.webp)

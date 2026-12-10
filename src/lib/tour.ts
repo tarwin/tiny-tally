@@ -77,6 +77,8 @@ export async function runTour() {
     await go(`/invoices/${paid.id}`);
     await shot('invoice');
     await go(`/invoices/${paid.id}/edit`);
+    // Down to the lines: the part the guide talks about.
+    document.querySelector('.Lines')?.scrollIntoView({ block: 'center' });
     await shot('invoice-editor');
     await go('/invoices/templates');
     await shot('templates');

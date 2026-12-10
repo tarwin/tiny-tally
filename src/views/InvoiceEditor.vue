@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   Banner,
@@ -9,6 +9,8 @@ import {
   DatePicker,
   FormLayout,
   FormLayoutGroup,
+  Modal,
+  ModalSection,
   Page,
   SegmentedControl,
   Select,
@@ -30,7 +32,7 @@ import {
 } from '../lib/api';
 import { addDays, today } from '../lib/dates';
 import { DOCS } from '../lib/documents';
-
+import { onBooksChanged } from '../lib/live';
 import { formatMoney, minorDigits, parseMoney, ratePercent, toInput } from '../lib/money';
 import { booksProfile, booksTax, session } from '../lib/session';
 import { useTabTitle } from '../lib/tabs';
@@ -82,17 +84,20 @@ const tradingNames = ref<TradingName[]>([]);
 const items = ref<Item[]>([]);
 const suggested = ref('');
 
+/** The category picker's option that adds one instead of picking one. */
+const NEW_CATEGORY = -1;
+
 let lineKey = 0;
 /** Where each line has its own rate, what a new one starts at. Null elsewhere, where the document has one rate. */
 const lineRates = computed(() => lineRateOptions(tax.value));
 const lineDefault = () => (taxOn.value ? defaultLineRate(books.value, isBill.value ? null : form.value.placeOfSupply, form.value.issueDate) : null);
-const blankLine = (): LineForm => ({
+const blankLine = (categoryId = defaultCategory()): LineForm => ({
   key: ++lineKey,
   description: '',
   qty: '1',
   price: '',
-  categoryId: defaultCategory(),
-  taxCode: taxOn.value ? defaultTaxFor(defaultCategory()) : null,
+  categoryId,
+  taxCode: taxOn.value ? defaultTaxFor(categoryId) : null,
   hsn: '',
   taxRatePpm: lineDefault(),
 });
@@ -233,11 +238,19 @@ const customerOptions = computed(() =>
       description: c.kind !== doc.value.contactKind ? (c.kind === 'vendor' ? 'Supplier' : 'Customer') : c.email ?? undefined,
     })),
 );
-const categoryOptions = computed(() =>
-  categories.value
+const categoryOptions = computed(() => [
+  // First, so it's in sight however long the list is.
+  { label: 'New category…', value: NEW_CATEGORY },
+  ...categories.value
     .filter((c) => c.kind === doc.value.categoryKind && (!c.archived || form.value.lines.some((l) => l.categoryId === c.id)))
     .map((c) => ({ label: c.path, value: c.id })),
-);
+]);
+/** The usual search, with "New category…" after the matches so Enter picks a match, and it's there when nothing does. */
+function filterCategories(text: string, options: { label: string; value: number }[]) {
+  const q = text.toLowerCase();
+  const isNew = (o: { value: number }) => o.value === NEW_CATEGORY;
+  return [...options.filter((o) => !isNew(o) && o.label.toLowerCase().includes(q)), ...options.filter(isNew)];
+}
 const taxOptions = computed(() =>
   taxCodesFor(booksProfile().tax, taxKind.value).map((t) => ({ label: t.label, value: t.code })),
 );
@@ -328,8 +341,9 @@ const totals = computed(() => sumTotals(computedLines.value));
 const inBooksCurrency = computed(() =>
   foreign.value && fxRate.value ? formatMoney(toBooks(totals.value.gross, fxRate.value, currency.value, books.value.currency), books.value.currency) : '');
 
+/** Starts on the category of the line above: most invoices are for one kind of work. */
 function addLine() {
-  form.value.lines.push(blankLine());
+  form.value.lines.push(blankLine(form.value.lines[form.value.lines.length - 1]?.categoryId ?? undefined));
 }
 
 function removeLine(i: number) {
@@ -339,10 +353,65 @@ function removeLine(i: number) {
 
 /** Picking an income category brings its usual tax code with it. */
 function onCategory(line: LineForm, id: number | null) {
+  if (id === NEW_CATEGORY) {
+    void startCategory(line);
+    return;
+  }
   line.categoryId = id;
   const cat = categories.value.find((c) => c.id === id);
   if (taxOn.value && cat?.taxCode && taxOptions.value.some((t) => t.value === cat.taxCode)) line.taxCode = cat.taxCode;
 }
+
+// ---- a new category, without leaving the invoice ------------------------------
+
+const newCategory = ref<{ line: LineForm; name: string; error: string | null; saving: boolean } | null>(null);
+const newCategoryField = ref<{ focus: () => void } | null>(null);
+/** The new one starts with this one's tax code and tax return line, so it isn't left off the return. */
+const categoryModel = computed(() => categories.value.find((c) => c.id === defaultCategory()) ?? null);
+
+async function startCategory(line: LineForm) {
+  // Select keeps what was clicked until its value changes, so change it and put it back.
+  const was = line.categoryId;
+  line.categoryId = NEW_CATEGORY;
+  await nextTick();
+  line.categoryId = was;
+  newCategory.value = { line, name: '', error: null, saving: false };
+  await nextTick();
+  newCategoryField.value?.focus();
+}
+
+async function saveCategory() {
+  const c = newCategory.value;
+  if (!c || c.saving) return;
+  if (!c.name.trim()) {
+    c.error = 'Give the category a name.';
+    return;
+  }
+  c.saving = true;
+  try {
+    const model = categoryModel.value;
+    const id = await api.saveCategory({
+      name: c.name.trim(),
+      kind: doc.value.categoryKind,
+      class: 'pnl',
+      taxCode: model?.taxCode ?? taxCodeOr(booksProfile().tax, doc.value.categoryKind, null),
+      reportLine: model?.reportLine ?? null,
+      itcPct: model?.itcPct ?? 100,
+    });
+    categories.value = await api.listCategories();
+    onCategory(c.line, id);
+    newCategory.value = null;
+  } catch (e) {
+    c.error = errorMessage(e);
+  } finally {
+    c.saving = false;
+  }
+}
+
+// One added or renamed on the Categories page, in another tab or window.
+onBooksChanged(async () => {
+  categories.value = await api.listCategories();
+});
 
 // ---- saved products and services ---------------------------------------------
 
@@ -357,7 +426,9 @@ const pickedItem = ref<number | null>(null);
 /** The item as a line, its price moved across if it was saved the other side of tax. */
 function addItem(id: number | null) {
   const item = items.value.find((i) => i.id === id);
-  pickedItem.value = null;
+  // Set, then cleared: Select keeps showing what was clicked unless its value changes.
+  pickedItem.value = id;
+  void nextTick(() => (pickedItem.value = null));
   if (!item) return;
   const categoryId = categories.value.some((c) => c.id === item.categoryId) ? item.categoryId : defaultCategory();
   const taxCode = !taxOn.value ? null : taxOptions.value.some((t) => t.value === item.taxCode) ? item.taxCode : defaultTaxFor(categoryId);
@@ -600,6 +671,16 @@ watch(
   },
 );
 
+const descriptionHint = computed(() => {
+  switch (doc.value.type) {
+    case 'bill': return 'What was it for?';
+    case 'quote': return 'What are you quoting for?';
+    case 'credit': return 'What is the credit for?';
+    default: return 'e.g. Site visit, 3 December';
+  }
+});
+const priceLabel = computed(() => (taxOn.value ? `Price ${form.value.pricesIncludeTax ? 'inc.' : 'ex.'} ${tax.value?.short}` : 'Price'));
+
 const title = computed(() => (existing.value ? `Edit ${existing.value.number}` : `New ${doc.value.word}`));
 useTabTitle(() => title.value);
 const approveHint = computed(() => {
@@ -724,48 +805,70 @@ const isSent = computed(() => existing.value?.rawStatus === 'sent');
           </CardSection>
           <CardSection>
             <div class="Lines">
-              <div class="Lines__head subdued">
+              <div class="Lines__head subdued" aria-hidden="true">
                 <span>Description</span>
                 <span class="num">Qty</span>
-                <span class="num">{{ taxOn ? (form.pricesIncludeTax ? `Price inc. ${tax?.short}` : `Price ex. ${tax?.short}`) : 'Price' }}</span>
+                <span class="num">{{ priceLabel }}</span>
                 <span class="num">Amount</span>
                 <span />
               </div>
               <div v-for="(line, i) in form.lines" :key="line.key" class="Line">
                 <div class="Line__main">
-                  <TextField v-model="line.description" :placeholder="isBill ? 'What was it for?' : 'What did you do or sell?'" multiline="1" />
-                  <TextField inputmode="decimal" v-model="line.qty" align="right" placeholder="1" />
-                  <TextField inputmode="decimal" v-model="line.price" align="right" placeholder="0.00" />
-                  <span class="num money Line__amount">
-                    {{ money(form.pricesIncludeTax ? computedLines[i]?.gross ?? 0 : computedLines[i]?.net ?? 0) }}
-                  </span>
-                  <Button type="plain" icon="mdi:close" tooltip="Remove line" @click="removeLine(i)" />
+                  <label class="Cell Cell--description">
+                    <span class="Cell__label subdued">Description</span>
+                    <TextField v-model="line.description" :placeholder="descriptionHint" multiline="1" />
+                  </label>
+                  <label class="Cell">
+                    <span class="Cell__label subdued num">Qty</span>
+                    <TextField inputmode="decimal" v-model="line.qty" align="right" placeholder="1" />
+                  </label>
+                  <label class="Cell">
+                    <span class="Cell__label subdued num">{{ priceLabel }}</span>
+                    <TextField inputmode="decimal" v-model="line.price" align="right" placeholder="0.00" />
+                  </label>
+                  <div class="Cell">
+                    <span class="Cell__label subdued num">Amount</span>
+                    <span class="num money Line__amount">
+                      {{ money(form.pricesIncludeTax ? computedLines[i]?.gross ?? 0 : computedLines[i]?.net ?? 0) }}
+                    </span>
+                  </div>
+                  <Button type="plain" icon="mdi:close" tooltip="Remove line" class="Line__remove" @click="removeLine(i)" />
                 </div>
                 <div class="Line__meta">
-                  <Select
-                    :model-value="line.categoryId"
-                    :options="categoryOptions"
-                    size="small"
-                    placeholder="Category"
-                    @update:model-value="(v: number | null) => onCategory(line, v)"
-                  />
-                  <Select v-if="taxOn" v-model="line.taxCode" :options="taxOptions" size="small" />
-                  <Select
-                    v-if="taxOn && lineRates.length && line.taxCode === 'GST' && !exportLut"
-                    v-model="line.taxRatePpm"
-                    :options="lineRates"
-                    size="small"
-                  />
-                  <TextField v-if="books.country === 'IN'" v-model="line.hsn" size="small" placeholder="HSN/SAC" />
+                  <div class="Line__fields">
+                    <Select
+                      :model-value="line.categoryId"
+                      label="Category"
+                      :options="categoryOptions"
+                      :filter-fn="filterCategories"
+                      dropdown-min-width="240px"
+                      size="small"
+                      placeholder="Choose"
+                      @update:model-value="(v: number | null) => onCategory(line, v)"
+                    />
+                    <Select v-if="taxOn" v-model="line.taxCode" :label="tax?.short" :options="taxOptions" dropdown-min-width="200px" size="small" />
+                    <Select
+                      v-if="taxOn && lineRates.length && line.taxCode === 'GST' && !exportLut"
+                      v-model="line.taxRatePpm"
+                      label="Rate"
+                      :options="lineRates"
+                      size="small"
+                    />
+                    <TextField v-if="books.country === 'IN'" v-model="line.hsn" label="HSN/SAC" size="small" />
+                  </div>
                   <Button
                     v-if="line.description.trim()"
+                    class="Line__save"
                     type="plain"
                     size="small"
                     icon="mdi:bookmark-plus-outline"
                     tooltip="Save this line to Products & services"
                     @click="saveAsItem(line, i)"
-                  >Save as item</Button>
+                  ><span class="Line__saveLabel">Save as item</span></Button>
                 </div>
+                <p v-if="i === 0 && doc.printable" class="subdued Line__hint">
+                  The category is for your reports. It isn't shown on the {{ doc.word }}.
+                </p>
               </div>
             </div>
             <div class="AddRow">
@@ -842,6 +945,28 @@ const isSent = computed(() => existing.value?.rawStatus === 'sent');
         </Card>
       </aside>
     </div>
+
+    <Modal
+      :visible="!!newCategory"
+      :title="`New ${doc.categoryKind} category`"
+      :loading="newCategory?.saving"
+      :primary-action="{ label: 'Add category', onAction: saveCategory }"
+      :secondary-actions="[{ label: 'Cancel', onAction: () => (newCategory = null) }]"
+      @close="newCategory = null"
+    >
+      <ModalSection v-if="newCategory">
+        <TextField
+          ref="newCategoryField"
+          v-model="newCategory.name"
+          label="Name"
+          :placeholder="isBill ? 'e.g. Software & Subscriptions' : 'e.g. General Consultancy'"
+          required
+          :error="newCategory.error"
+          :help-text="categoryModel ? `Starts with the same tax settings as “${categoryModel.name}”. Change them on the Categories page.` : ''"
+          @keydown.enter="saveCategory"
+        />
+      </ModalSection>
+    </Modal>
   </Page>
 </template>
 
@@ -901,40 +1026,148 @@ const isSent = computed(() => existing.value?.rawStatus === 'sent');
   font-size: 12px;
 }
 
+/* Narrow first: the description has a row to itself, with each field labelled.
+   With room for it, a line is one row under a shared heading. */
 .Lines {
-  --cols: minmax(160px, 1fr) 64px 120px 110px 32px;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
   margin-bottom: 8px;
 }
 
-.Lines__head,
-.Line__main {
-  display: grid;
-  grid-template-columns: var(--cols);
-  gap: 8px;
-  align-items: start;
-}
-
 .Lines__head {
+  display: none;
   font-size: 12px;
   margin-bottom: -4px;
+}
+
+.Line__main {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr) 32px;
+  gap: 8px;
+  align-items: end;
+}
+
+.Cell {
+  display: block;
+  min-width: 0;
+}
+
+.Cell--description {
+  grid-column: 1 / -1;
+}
+
+.Cell__label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+/* One line, or it spills out of a box sized for what's typed. */
+.Cell--description :deep(textarea::placeholder) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (min-width: 620px) {
+  .Lines__head,
+  .Line__main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 64px 120px 110px 32px;
+    gap: 8px;
+    align-items: start;
+  }
+
+  .Cell--description {
+    grid-column: auto;
+  }
+
+  /* The heading shows these; kept for screen readers. */
+  .Cell__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .Line {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--octans-border);
 }
 
+/* Set widths, so picking something longer doesn't move things about. The last
+   column is kept for Save as item, which comes and goes: just its icon here,
+   under the remove button. */
 .Line__meta {
   display: grid;
-  grid-template-columns: minmax(0, 220px) minmax(0, 220px) auto auto;
+  grid-template-columns: minmax(0, 1fr) 32px;
   gap: 8px;
-  justify-items: start;
+  align-items: end;
+}
+
+.Line__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+
+.Line__fields > * {
+  margin-top: 0;
+  min-width: 0;
+}
+
+.Line__fields :deep([class*='_DisplayText_']) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.Line__save {
+  justify-self: start;
+}
+
+@container (max-width: 619.98px) {
+  .Line__saveLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Category sits under Description, tax under Qty and Price, the rest under Amount. */
+@container (min-width: 620px) {
+  .Line__meta {
+    grid-template-columns: minmax(0, 1fr) 150px;
+  }
+
+  .Line__fields {
+    grid-template-columns: minmax(0, 1fr) 192px;
+  }
+}
+
+/* Octans' own field labels, sized to match the ones above. */
+.Line__meta :deep([class^='_label_']) {
+  color: var(--octans-text-subdued);
+  font-size: 12px;
+}
+
+.Line__hint {
+  margin: 0;
+  font-size: 12px;
 }
 
 .AddRow {
@@ -952,7 +1185,8 @@ const isSent = computed(() => existing.value?.rawStatus === 'sent');
 }
 
 .Line__amount {
-  padding-top: 8px;
+  display: block;
+  line-height: 36px;
 }
 
 .Totals {

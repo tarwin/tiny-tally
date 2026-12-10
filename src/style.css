@@ -85,6 +85,12 @@ html[data-density='spacious'] :is(.Side, .Main, .Tiles, .Grid, .Stack, .Columns)
   color: var(--octans-text-subdued);
 }
 
+/* Text boxes wrap, so they never need to scroll sideways. Octans sets
+   overflow: auto, which shows a bar anyway where macOS always shows them. */
+textarea {
+  overflow-x: hidden !important;
+}
+
 /* ---- modals ----
    Octans caps the dialog body inline at 100vh - 200px - header - footer: a big
    empty gap below in a short window. Instead the whole dialog is capped to the
